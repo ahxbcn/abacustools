@@ -80,10 +80,20 @@ rejected instead of producing a mixed INPUT. A `ks_solver` that does not belong
 to the selected basis (for example `genelpa` with `--basis pw`) is rejected
 before any directory is created.
 
-The names given to `--set` are checked against the ABACUS parameter list shipped
-in `input-params.json`, so a mistyped parameter is reported with a suggestion
-before any directory is created. A parameter of a newer ABACUS than the shipped
-list can still be passed through an INPUT template (`--input`).
+The names given to `--set` are checked against the ABACUS parameter registry of
+the selected version (see [version profiles](../reference/version-profiles.md)),
+so a mistyped parameter is reported with a suggestion before any directory is
+created. The default comes from `abacus.input_version`; `auto` accepts both LTS
+3.10.1 and develop keywords, while `--version develop` (or `-v develop`) accepts
+develop-only parameters such as `cell_replica` and `bse_tda` and rejects the LTS
+names the branch dropped:
+
+```text
+abacustools job prepare -f STRUCTURE --set cell_replica 2 2 2 --version develop
+```
+
+A parameter of a branch newer than every shipped registry can still be passed
+through an INPUT template (`--input`).
 
 Generated folder names default to a zero-padded index. `--folder-syntax` builds
 them from an f-string over `{x}` (the source file name) and `{i}` (the index),
@@ -291,6 +301,7 @@ Input files can be checked independently of calculation output:
 ```text
 abacustools job checkinput JOB
 abacustools job checkinput JOB --strict
+abacustools job checkinput JOB --version develop --strict
 ```
 
 The command checks `INPUT`, `STRU`, `KPT`, and referenced pseudopotential,
@@ -298,6 +309,12 @@ orbital, and PAW files. It reports the calculation settings, structure size
 and composition, cell parameters, k-point mode, and resource files. It does
 not read `OUT.*` directories or calculation logs. Use `--json` for a
 machine-readable report.
+
+The keyword list comes from the ABACUS parameter registry selected by
+`--version`, falling back to `abacus.input_version`; `auto` accepts the union of
+the packaged LTS and develop keywords. Unknown keywords are warnings by default
+and errors with `--strict`, so a develop-only keyword such as `cell_replica` is
+accepted by the default check and reported when `--version 3.10.1LTS` is given.
 
 ## job validate
 

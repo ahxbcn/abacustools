@@ -819,6 +819,10 @@ class InputPreparer:
 
     Resource libraries are selected from ``CONFIG``. The explicit ``pp_path``
     and ``orb_path`` arguments remain available for programmatic compatibility.
+
+    ``abacus_version`` selects the INPUT parameter registry used to validate
+    ``set_params`` and to categorize the written ``INPUT``; ``None`` follows
+    ``abacus.input_version``.
     """
 
     def __init__(
@@ -828,6 +832,7 @@ class InputPreparer:
         output_dir: PathLike = ".",
         filetype: Optional[str] = None,
         job_type: str = "scf",
+        abacus_version: Optional[str] = None,
         library: Optional[str] = None,
         pp_path: Optional[PathLike] = None,
         orb_path: Optional[PathLike] = None,
@@ -851,6 +856,7 @@ class InputPreparer:
         self.output_dir = Path(output_dir).expanduser().absolute()
         self.filetype = filetype
         self.job_type = job_type
+        self.abacus_version = abacus_version
         self.library = library or CONFIG.get("resources", {}).get("default")
         configured_resources = self._resource_library(self.library)
         legacy_pp = os.environ.get("ABACUS_PP_PATH") if library is None else None
@@ -930,7 +936,7 @@ class InputPreparer:
                     f"--basis {self.basis} conflicts with --set basis_type "
                     f"{requested_basis}; use a single basis"
                 )
-        known_keywords = KnownInputKeywords()
+        known_keywords = KnownInputKeywords(self.abacus_version)
         if known_keywords:
             unknown = sorted(set(self.set_params) - known_keywords)
             if unknown:
@@ -1405,7 +1411,7 @@ class InputPreparer:
 
             destination = self._destination(source, index)
             destination.mkdir(parents=True, exist_ok=False)
-            WriteInput(inputs, destination / "INPUT")
+            WriteInput(inputs, destination / "INPUT", version=self.abacus_version)
             if not structure.write(destination / "STRU"):
                 raise InputPreparationError(f"failed to write structure: {destination / 'STRU'}")
             _install_resources(resources, destination, self.copy_resources)

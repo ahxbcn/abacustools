@@ -139,3 +139,64 @@ def test_checkinput_text_prints_task_information(tmp_path: Path, capsys) -> None
     assert "structure: natoms=1, species=H:1" in output
     assert "kpoints: mode=gamma_only" in output
     assert "valid: yes" in output
+
+
+def test_check_input_accepts_a_develop_keyword_for_develop(tmp_path: Path) -> None:
+    job = _job(
+        tmp_path,
+        input_text=(
+            "INPUT_PARAMETERS\n"
+            "calculation scf\n"
+            "gamma_only 1\n"
+            "cell_replica 1 1 1\n"
+        ),
+    )
+
+    report = check_input(job, version="develop")
+
+    assert report.valid
+    assert not any(issue.code == "unknown-input" for issue in report.issues)
+
+
+def test_check_input_reports_a_develop_keyword_for_lts(tmp_path: Path) -> None:
+    job = _job(
+        tmp_path,
+        input_text=(
+            "INPUT_PARAMETERS\n"
+            "calculation scf\n"
+            "gamma_only 1\n"
+            "cell_replica 1 1 1\n"
+        ),
+    )
+
+    report = check_input(job, version="3.10.1LTS")
+
+    assert report.valid
+    unknown = [issue for issue in report.issues if issue.code == "unknown-input"]
+    assert unknown and "cell_replica" in unknown[0].message
+
+
+def test_checkinput_version_argument_is_optional(tmp_path: Path) -> None:
+    job = _job(
+        tmp_path,
+        input_text="INPUT_PARAMETERS\ncalculation scf\ngamma_only 1\n",
+    )
+
+    # Callers that build a Namespace without the newer --version attribute keep
+    # working.
+    assert run(Namespace(job=job, strict=False, json=False)) == 0
+
+
+def test_checkinput_accepts_the_version_argument(tmp_path: Path) -> None:
+    job = _job(
+        tmp_path,
+        input_text=(
+            "INPUT_PARAMETERS\n"
+            "calculation scf\n"
+            "gamma_only 1\n"
+            "cell_replica 1 1 1\n"
+        ),
+    )
+
+    assert run(Namespace(job=job, strict=True, json=False, version="develop")) == 0
+    assert run(Namespace(job=job, strict=True, json=False, version="3.10.1LTS")) == 1

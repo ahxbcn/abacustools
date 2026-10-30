@@ -259,8 +259,21 @@ def read_job_structure(job: Path) -> tuple[dict[str, Any], str, AbacusSTRU]:
     return inputs, stru_filename, structure
 
 
-def check_input(job_dir: Path, *, strict: bool = False) -> InputCheck:
-    """Check an ABACUS INPUT and the files it references, without reading output."""
+def check_input(
+    job_dir: Path,
+    *,
+    strict: bool = False,
+    version: Optional[str] = None,
+) -> InputCheck:
+    """Check an ABACUS INPUT and the files it references, without reading output.
+
+    Args:
+        job_dir: ABACUS job directory.
+        strict: Treat unknown INPUT keywords as errors.
+        version: ABACUS version whose keyword registry is used. ``None``
+            follows ``abacus.input_version``; ``auto`` accepts every packaged
+            version.
+    """
     job = Path(job_dir).expanduser().absolute()
     issues: list[ValidationIssue] = []
     inputs: dict[str, Any] = {}
@@ -282,7 +295,7 @@ def check_input(job_dir: Path, *, strict: bool = False) -> InputCheck:
 
     issues.extend(_input_syntax_issues(input_path))
     summary = _input_summary(inputs)
-    unknown = sorted(set(inputs) - KnownInputKeywords())
+    unknown = sorted(set(inputs) - KnownInputKeywords(version))
     if unknown:
         level = "error" if strict else "warning"
         issues.append(
@@ -300,6 +313,7 @@ def check_input(job_dir: Path, *, strict: bool = False) -> InputCheck:
         "get_wf",
         "get_s",
         "gen_bessel",
+        "gen_opt_abfs",
         "test_memory",
         "test_neighbour",
     }

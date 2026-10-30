@@ -78,6 +78,25 @@ cutoff (for example `..._100Ry_2s2p1d.orb`).
 Only for PAW calculations; the `PAW_FILES` block lists the datasets, resolved
 below `paw_dir`.
 
+## Version differences
+
+The keyword set follows the branch. LTS 3.10.1 and develop do not share one
+list: develop adds parameters such as `cell_replica`, `koffset`, `out_dmk`,
+`out_dmr`, `bse_tda` and the `dfpt_*` group, while some LTS names were removed
+or renamed:
+
+| LTS 3.10.1 | develop |
+| --- | --- |
+| `out_dm`, `out_dm1` | `out_dmk`, `out_dmr` |
+| `out_wfc_r` | `out_wfc_re_im`, `out_wfc_norm` |
+| `exx_hybrid_alpha` | `exx_fock_alpha` |
+| `exx_hse_omega` | `exx_erfc_omega` |
+| `force_thr_ev2` | `force_zero_out` |
+
+Reading an `INPUT` never rewrites these names; a job moved to another branch
+must be checked with `abacustools job checkinput JOB --version develop` (or
+`--version 3.10.1LTS`) before it is run.
+
 ## Continuation and restart
 
 A restarted run reuses the density or wavefunction of a previous one:

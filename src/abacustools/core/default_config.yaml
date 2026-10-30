@@ -14,6 +14,10 @@ abacus:
   # "3.10.1LTS" or "develop" is used when a job log does not declare one, and
   # the version found in the log always wins over a conflicting setting.
   version: "auto"
+  # Version whose INPUT parameter metadata is used when writing or validating
+  # INPUT files. "auto" merges the packaged LTS and develop registries; an
+  # explicit name such as "3.10.1LTS" or "develop" selects one branch.
+  input_version: "auto"
   # Log markers of each supported ABACUS branch. Entries listed here override
   # the built-in profile of the same name; new entries define new versions.
   versions:

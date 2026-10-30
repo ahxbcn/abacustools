@@ -31,6 +31,15 @@ def register_parser(subparsers) -> None:
         metavar=("PARAMETER", "VALUE"),
         help="Set a parameter in the INPUT file.",
     )
+    parser.add_argument(
+        "-v",
+        "--version",
+        default=None,
+        help=(
+            "ABACUS version whose parameter categories rewrite the INPUT; "
+            "defaults to abacus.input_version."
+        ),
+    )
     parser.set_defaults(handler=run)
 
 
@@ -47,5 +56,5 @@ def run(args: argparse.Namespace) -> int:
             cli_output(f"Setting new parameter {param} to {value}")
         inputs[param] = value
 
-    WriteInput(inputs, args.filename)
+    WriteInput(inputs, args.filename, version=getattr(args, "version", None))
     return 0

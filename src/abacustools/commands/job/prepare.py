@@ -64,6 +64,15 @@ def register_parser(subparsers) -> None:
         help="ABACUS calculation type; default: scf.",
     )
     parser.add_argument(
+        "-v",
+        "--version",
+        default=None,
+        help=(
+            "ABACUS version whose INPUT parameter registry is used to validate "
+            "--set and categorize INPUT; defaults to abacus.input_version."
+        ),
+    )
+    parser.add_argument(
         "--library", choices=available_resource_libraries(), default=None,
         help="Configured pseudopotential/orbital library; uses the configured default by default.",
     )
@@ -151,6 +160,7 @@ def run(args: argparse.Namespace) -> int:
         output_dir=args.output_dir,
         filetype=args.ftype,
         job_type=args.job_type,
+        abacus_version=getattr(args, "version", None),
         library=args.library,
         orb_variant=args.variant,
         input_template=args.input,

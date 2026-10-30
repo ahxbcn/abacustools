@@ -241,6 +241,46 @@ def test_prepare_writes_complete_lcao_job(tmp_path: Path) -> None:
     assert status_job(job).state == "ready"
 
 
+def test_prepare_accepts_a_develop_keyword_for_develop(tmp_path: Path) -> None:
+    source, library = _source_and_library(tmp_path)
+    job = InputPreparer(
+        source,
+        output_dir=tmp_path / "jobs",
+        filetype="stru",
+        basis="lcao",
+        abacus_version="develop",
+        pp_path=library,
+        orb_path=library,
+        kpt=[1, 1, 1],
+        set_params={"cell_replica": [1, 1, 1]},
+        copy_resources=True,
+    ).run()[0].path
+
+    inputs = ReadInput(job / "INPUT")
+    assert inputs["cell_replica"] == [1, 1, 1]
+    text = (job / "INPUT").read_text(encoding="utf-8")
+    assert "# System variables\n" in text
+    assert "# Other Parameters\n" not in text
+
+
+def test_prepare_rejects_a_develop_keyword_for_lts(tmp_path: Path) -> None:
+    source, library = _source_and_library(tmp_path)
+
+    with pytest.raises(ValueError, match="cell_replica"):
+        InputPreparer(
+            source,
+            output_dir=tmp_path / "jobs",
+            filetype="stru",
+            basis="lcao",
+            abacus_version="3.10.1LTS",
+            pp_path=library,
+            orb_path=library,
+            kpt=[1, 1, 1],
+            set_params={"cell_replica": [1, 1, 1]},
+            copy_resources=True,
+        )
+
+
 def test_prepare_preserves_template_basis_parameters(tmp_path: Path) -> None:
     source, library = _source_and_library(tmp_path)
     template = tmp_path / "INPUT.template"
