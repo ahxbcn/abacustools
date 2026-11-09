@@ -2123,21 +2123,23 @@ def write_stru_file(
                     cc += "angle1 %f " % angle1[icoord + j]
             if angle2 and angle2[icoord + j] is not None:
                     cc += "angle2 %f " % angle2[icoord + j]
-            if constrain and constrain[icoord + j]:
-                if isinstance(constrain[icoord + j],list) and len(constrain[icoord + j]) == 3:
-                    cc += "sc " + " ".join(["1" if ic else "0" for ic in constrain[icoord + j]]) + " " 
-                elif isinstance(constrain[icoord + j],list) and len(constrain[icoord + j]) == 1:
-                    cc += "sc " + ("1" if constrain[icoord + j][0] else "0") + " "
-                elif not isinstance(constrain[icoord + j],list):
-                    cc += "sc " + ("1" if constrain[icoord + j] else "0") + " "
+            constraint = constrain[icoord + j] if constrain else None
+            if constraint:
+                if isinstance(constraint, (list, tuple)) and len(constraint) == 3:
+                    cc += "sc " + " ".join(["1" if ic else "0" for ic in constraint]) + " "
+                elif isinstance(constraint, (list, tuple)) and len(constraint) == 1:
+                    cc += "sc " + ("1" if constraint[0] else "0") + " "
+                elif not isinstance(constraint, (list, tuple)):
+                    cc += "sc " + ("1" if constraint else "0") + " "
                 else:
-                    print("ERROR: the constrain is not a list or a bool value, skip it")
-                    print("\t\tconstrain:",constrain[icoord + j])
-            if lambda_ and lambda_[icoord + j]:
-                if isinstance(lambda_[icoord + j],list):
-                    cc += "lambda " + " ".join([str(ic) for ic in lambda_[icoord + j]]) + " "
+                    print("ERROR: the constraint is not a list, tuple or bool value, skip it")
+                    print("\t\tconstraint:", constraint)
+            lambda_value = lambda_[icoord + j] if lambda_ else None
+            if lambda_value:
+                if isinstance(lambda_value, (list, tuple)):
+                    cc += "lambda " + " ".join(str(ic) for ic in lambda_value) + " "
                 else:
-                    cc += "lambda " + str(lambda_[icoord + j]) + " "
+                    cc += "lambda " + str(lambda_value) + " "
             cc += "\n"
         icoord += atom_number[i]
 

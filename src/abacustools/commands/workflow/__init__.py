@@ -16,6 +16,7 @@ from . import fdforce as fdforce_workflow
 from . import fdstress as fdstress_workflow
 from . import gruneisen as gruneisen_workflow
 from . import kspacing as kspacing_workflow
+from . import maghessian as maghessian_workflow
 from . import phonon as phonon_workflow
 from . import piezoelectric as piezoelectric_workflow
 from . import thermal_conductivity as thermal_conductivity_workflow
@@ -47,6 +48,7 @@ def register_parser(subparsers) -> None:
     eos_workflow.register_parser(workflow_subparsers)
     exchange_workflow.register_parser(workflow_subparsers)
     kspacing_workflow.register_parser(workflow_subparsers)
+    maghessian_workflow.register_parser(workflow_subparsers)
     elastic_workflow.register_parser(workflow_subparsers)
     fdforce_workflow.register_parser(workflow_subparsers)
     fdstress_workflow.register_parser(workflow_subparsers)

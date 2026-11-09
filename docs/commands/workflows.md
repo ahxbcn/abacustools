@@ -8,7 +8,7 @@ postprocess stage reads that manifest instead of inferring the setup from file
 or directory order. The available workflows are `band`, `bsse`, `bec`,
 `chgdiff`, `dftu`, `dielectric`, `ecutwfc`, `energy-strain`, `eos`,
 `exchange`/`magj`, `elastic`, `fdforce`, `fdstress`, `gruneisen`,
-`kspacing`, `phonon`, `piezoelectric`, `thermal-conductivity`/`kappa`,
+`kspacing`, `maghessian`, `phonon`, `piezoelectric`, `thermal-conductivity`/`kappa`,
 `vacancy`, `vibration`, and `workfunc`.
 
 ## workflow ecutwfc
@@ -748,6 +748,58 @@ not reached the configuration it was given. The generated calculations live
 below `magj/`, with one directory per tilt angle and path, and the reference
 calculation in `magj/original`.
 
+## workflow maghessian
+
+The `maghessian` workflow computes the constrained magnetic Hessian from
+DeltaSpin magnetic forces. It is separate from `vibration`: the perturbation
+variable is the target magnetic moment, not an atomic displacement, and the
+result is not mass-weighted.
+
+```text
+abacustools workflow maghessian prepare -j JOB --stepsize 0.02
+abacustools workflow maghessian postprocess -j JOB
+```
+
+The reference job must enable `sc_mag_switch`, use `nspin 2` or `nspin 4`, and
+use a lambda-solving strategy (`bfgs` or `bfgs2`). `nspin 4` additionally needs
+`noncolin 1` or `lspinorb 1` so that all three moment components are meaningful.
+`sc_direction_only` is rejected because the workflow builds the full component
+Hessian. For `nspin 2`, only the `z` component is generated; for `nspin 4`,
+the `x`, `y`, and `z` components are generated.
+
+The prepare stage writes an equilibrium job and two central-difference jobs per
+selected magnetic component below `maghess/SCF/`. Task names describe the
+perturbed moment, for example:
+
+```text
+maghess/SCF/eq
+maghess/SCF/mag_1_x+
+maghess/SCF/mag_1_x-
+maghess/SCF/mag_1_y+
+maghess/SCF/mag_1_y-
+maghess/SCF/mag_1_z+
+maghess/SCF/mag_1_z-
+```
+
+`--index` selects atoms by one-based index. Other selected atoms keep their
+equilibrium targets and constraints. The generated structures preserve the
+target moments and `sc` flags, clear stale `angle1`/`angle2` fields, and use the
+same atomic geometry for every magnetic perturbation.
+
+Postprocessing reads the final `Magnetic force (eV/uB)` table, checks both SCF
+and DeltaSpin lambda-loop convergence, and reports the Hessian, its eigenvalues
+and eigenvectors, zero modes, unstable modes, the equilibrium magnetic-force
+residual, and the target-moment residuals in `maghessian_results.json`. A
+non-zero equilibrium magnetic force means the state is not a magnetic
+stationary point; postprocessing stops unless `--allow-nonstationary` is given.
+The default sign convention is `H = -d(q)/dM`, where `q` is the printed
+magnetic force. The sign must be calibrated for the ABACUS version in use; the
+manifest records the chosen value and `--hessian-sign` can select `+1` or `-1`
+when preparing the jobs.
+
+The result is a constrained magnetic Hessian, not a magnon spectrum. Its
+eigenvalues are reported in `eV/uB^2`; Γ-point magnon frequencies require an
+additional linearized LLG/gyrotropic-matrix calculation.
 ## Workflow manifests and generated files
 
 Generated calculation directories are protected by default. Use `--override`
