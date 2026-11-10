@@ -197,6 +197,20 @@ def test_magnetic_hessian_accepts_full_arrays_for_a_partial_selection() -> None:
 
     np.testing.assert_allclose(hessian.hessian, true_hessian)
 
+def test_target_residual_checks_only_selected_components() -> None:
+    moment = np.array([[0.0], [0.7225]])
+    target = np.array([[9.0, 9.0, 9.0], [0.0, 0.0, 0.7225001]])
+    components = [{"atom": 2, "axis": "z", "axis_index": 2}]
+
+    residual = maghessian_workflow._target_residual(
+        moment,
+        target,
+        components,
+        ("z",),
+    )
+
+    assert residual == pytest.approx(1.0e-7)
+
 def _reference_job(tmp_path: Path) -> Path:
     (tmp_path / "INPUT").write_text(
         "INPUT_PARAMETERS\n"

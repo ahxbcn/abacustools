@@ -6,7 +6,7 @@ import argparse
 import json
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 
@@ -441,14 +441,25 @@ def _target_for(
 def _target_residual(
     moment: np.ndarray | None,
     target: np.ndarray,
+    components: Sequence[dict[str, Any]],
     axes: tuple[str, ...],
 ) -> float | None:
-    """Return the maximum target-moment residual for one task."""
+    """Return the maximum target residual for constrained components only."""
     if moment is None:
         return None
-    columns = {"x": 0, "y": 1, "z": 2}
-    selected = [columns[axis] for axis in axes]
-    return float(np.max(np.abs(np.asarray(moment) - target[:, selected])))
+    moment_values = np.asarray(moment, dtype=float)
+    target_values = np.asarray(target, dtype=float)
+    moment_columns = {axis: index for index, axis in enumerate(axes)}
+    residuals = [
+        abs(
+            float(moment_values[int(item["atom"]) - 1, moment_columns[str(item["axis"])]])
+            - float(target_values[int(item["atom"]) - 1, int(item["axis_index"])])
+        )
+        for item in components
+    ]
+    if not residuals:
+        return None
+    return max(residuals)
 
 
 def postprocess(args: argparse.Namespace) -> int:
@@ -520,7 +531,12 @@ def postprocess(args: argparse.Namespace) -> int:
             if task == _EQUILIBRIUM_TASK
             else _target_for(baseline, perturbations[task], stepsize)
         )
-        residual = _target_residual(state.magnetic_moment, target, axes)
+        residual = _target_residual(
+            state.magnetic_moment,
+            target,
+            components,
+            axes,
+        )
         residuals[task] = residual
         if residual is not None and residual > target_tol:
             message = (
