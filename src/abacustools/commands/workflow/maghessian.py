@@ -566,6 +566,7 @@ def postprocess(args: argparse.Namespace) -> int:
         components=components,
         stepsize=stepsize,
         force_sign=hessian_sign,
+        natoms=structure.natoms,
     )
     eigenvalues = hessian.eigenvalues
     negative = [index + 1 for index in hessian.negative_modes(eigen_tol)]

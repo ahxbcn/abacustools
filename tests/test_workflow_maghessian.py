@@ -251,6 +251,32 @@ def _reference_job(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _two_atom_reference_job(tmp_path: Path) -> Path:
+    job = _reference_job(tmp_path)
+    (job / "STRU").write_text(
+        "ATOMIC_SPECIES\n"
+        "Fe 55.845 Fe.upf\n"
+        "\n"
+        "LATTICE_CONSTANT\n"
+        "1.8897261254578281\n"
+        "\n"
+        "LATTICE_VECTORS\n"
+        "2.86 0 0\n"
+        "0 2.86 0\n"
+        "0 0 2.86\n"
+        "\n"
+        "ATOMIC_POSITIONS\n"
+        "Cartesian\n"
+        "\n"
+        "Fe\n"
+        "0.0\n"
+        "2\n"
+        "0.0 0.0 0.0 mag 0.0 0.0 2.0 sc 1 1 1 lambda 0.0 0.0 0.0\n"
+        "1.0 0.0 0.0 mag 0.0 0.0 0.0 sc 0 0 0 lambda 0.0 0.0 0.0\n",
+        encoding="utf-8",
+    )
+    return job
+
 def _prepare_args(job: Path) -> Namespace:
     return Namespace(
         job=job,
@@ -282,6 +308,54 @@ def test_prepare_writes_named_magnetic_tasks(tmp_path: Path) -> None:
     assert "0.02000000" in generated
     assert "sc 1 1 1" in generated
     assert "lambda 0.0 0.0 0.0" in generated
+
+
+def test_postprocess_accepts_partial_selection_in_a_larger_structure(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    job = _two_atom_reference_job(tmp_path)
+    assert maghessian_workflow.prepare(_prepare_args(job)) == 0
+
+    true_hessian = np.diag([2.0, 3.0, 4.0])
+    # The second atom is not selected and may differ from its stored baseline.
+    baseline = np.array([[0.0, 0.0, 2.0], [0.0, 0.0, 0.5]])
+    step = 0.02
+
+    def fake_state(path: Path, *, nspin: int, natoms: int) -> DeltaspinState:
+        name = Path(path).name
+        moment = baseline.copy()
+        force = np.zeros((2, 3))
+        if name != "eq":
+            axis = {"x": 0, "y": 1, "z": 2}[name[-2]]
+            sign = 1.0 if name.endswith("+") else -1.0
+            moment[0, axis] += sign * step
+            force[0] = -true_hessian[:, axis] * sign * step
+        return DeltaspinState(
+            magnetic_force=force,
+            magnetic_moment=moment,
+            scf_converged=True,
+            lambda_converged=True,
+            lambda_steps=4,
+            final_rms=1.0e-7,
+        )
+
+    monkeypatch.setattr(maghessian_workflow, "read_deltaspin_state", fake_state)
+    args = Namespace(
+        job=job,
+        version="",
+        stationarity_tol=1.0e-3,
+        eigen_tol=1.0e-6,
+        target_tol=1.0e-4,
+        allow_unconverged=False,
+        allow_nonstationary=False,
+        output="maghessian_results.json",
+    )
+
+    assert maghessian_workflow.postprocess(args) == 0
+    result = json.loads((job / "maghessian_results.json").read_text(encoding="utf-8"))
+    np.testing.assert_allclose(result["hessian"], true_hessian)
+    assert result["stable"] is True
 
 
 def test_postprocess_builds_a_json_hessian(tmp_path: Path, monkeypatch) -> None:
