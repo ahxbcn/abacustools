@@ -199,7 +199,7 @@ def run(args: argparse.Namespace) -> int:
         command = "abacus"
 
     profile = None
-    needs_abacuslite = args.backend != "native"
+    needs_abacuslite = args.backend != "native" and not args.dry_run
     if needs_abacuslite:
         from abacustools.integrations.abacuslite import (
             AbacusLiteUnavailableError,

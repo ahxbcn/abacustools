@@ -627,6 +627,11 @@ def run_workflow_tasks(
             f"scripts for the {workflow!r} workflow"
         )
 
+    if not dry_run and backend != "native" and profile is None:
+        raise ValueError(
+            "the FileIO and socket backends require an abacuslite profile"
+        )
+
     tasks = load_task_specs(job_path, task_names, workflow=workflow)
     skipped: list[str] = []
     if resume:
