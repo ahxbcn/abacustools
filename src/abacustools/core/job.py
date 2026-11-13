@@ -436,6 +436,25 @@ def status_job(job_dir: Path, validation: Optional[JobValidation] = None) -> Job
     if not validation.valid:
         return JobStatus("invalid", {}, None)
 
+    # A workflow task executed by an ASE backend writes its result next to the
+    # prepared INPUT/STRU instead of an OUT.* directory.  Prefer it so status
+    # and resume see the same completed state.
+    try:
+        from abacustools.data.task_result import read_task_result
+
+        json_result = read_task_result(job, inputs=validation.inputs)
+    except (OSError, ValueError):
+        json_result = None
+    if json_result is not None:
+        progress = {
+            key: json_result[key]
+            for key in ("energy", "force", "stress", "converged", "normal_end")
+            if json_result.get(key) is not None
+        }
+        converged = json_result.get("converged")
+        state = "converged" if converged is True else ("failed" if converged is False else "incomplete")
+        return JobStatus(state, progress, None)
+
     output = _output_directory(job, validation.inputs)
     if output is None:
         return JobStatus("ready", {}, None)

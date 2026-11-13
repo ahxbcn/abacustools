@@ -18,6 +18,7 @@ from . import gruneisen as gruneisen_workflow
 from . import kspacing as kspacing_workflow
 from . import phonon as phonon_workflow
 from . import piezoelectric as piezoelectric_workflow
+from . import run as run_workflow
 from . import thermal_conductivity as thermal_conductivity_workflow
 from . import vacancy as vacancy_workflow
 from . import vibration as vibration_workflow
@@ -53,6 +54,7 @@ def register_parser(subparsers) -> None:
     gruneisen_workflow.register_parser(workflow_subparsers)
     phonon_workflow.register_parser(workflow_subparsers)
     piezoelectric_workflow.register_parser(workflow_subparsers)
+    run_workflow.register_parser(workflow_subparsers)
     thermal_conductivity_workflow.register_parser(workflow_subparsers)
     vacancy_workflow.register_parser(workflow_subparsers)
     vibration_workflow.register_parser(workflow_subparsers)
