@@ -12,6 +12,7 @@ import numpy as np
 
 from abacustools.core.constant import ANG_TO_BOHR, BOHR_TO_ANG
 from abacustools.data.unitcell import Unitcell
+from abacustools.io.atomic import atomic_output, atomic_write_text
 
 MASS_DICT = {
     "H": 1.0079,
@@ -1269,7 +1270,8 @@ class AbacusSTRU:
                         for atom in self.atoms
                     ]
                     ase_stru.set_velocities(velocities)
-                ase_stru.write(filename, format=fmt)
+                with atomic_output(filename) as temporary:
+                    ase_stru.write(str(temporary), format=fmt)
             else:
                 print(f"Error: unsupported format '{fmt}'.")
                 return False
@@ -2147,9 +2149,7 @@ def write_stru_file(
         cc += "\nNUMERICAL_DESCRIPTOR\n"
         cc += dpks    
 
-    os.makedirs(os.path.dirname(os.path.abspath(struf)), exist_ok=True)
-    with open(struf,"w") as f1:
-        f1.write(cc)
+    atomic_write_text(struf, cc)
     
     return cc
 
@@ -2223,11 +2223,7 @@ def write_poscar(
         cc += "Cartesian\n"
         for i in range(len(velocities)):
             cc += "%17.11f %17.11f %17.11f\n" % tuple(velocities[i])
-    out_dir = os.path.dirname(poscar)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(poscar,"w") as f1:
-        f1.write(cc)
+    atomic_write_text(poscar, cc)
     return cc
 
 def get_total_property(stru_data: Dict[str, Any],

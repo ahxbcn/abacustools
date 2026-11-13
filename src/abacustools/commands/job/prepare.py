@@ -146,7 +146,7 @@ def run(args: argparse.Namespace) -> int:
     dftu_param = _dftu_pairs(args.dftu_param)
     init_mag = _pairs(args.init_mag)
     set_params = {name.lower(): parse_input_value(value) for name, value in args.set or []}
-    jobs = InputPreparer(
+    preparer = InputPreparer(
         args.file,
         output_dir=args.output_dir,
         filetype=args.ftype,
@@ -167,13 +167,14 @@ def run(args: argparse.Namespace) -> int:
         copy_resources=args.copy_resources,
         folder_syntax=args.folder_syntax,
         overwrite=args.override,
-    ).run()
+    )
+    jobs = preparer.run()
     cli_output("Prepared ABACUS jobs:")
     for job in jobs:
         cli_output(f"  {job.path}  (source: {job.source})")
     if jobs:
         submission = write_batch_config(
-            jobs[0].path.parent,
+            preparer.output_dir,
             [job.path for job in jobs],
             job_type=args.job_type,
             generate=args.generate_config,
@@ -181,7 +182,7 @@ def run(args: argparse.Namespace) -> int:
         )
         if submission is not None:
             cli_output(
-                f"  batch config: {jobs[0].path.parent / submission['config_file']}"
+                f"  batch config: {preparer.output_dir / submission['config_file']}"
                 f"  ({submission['job_count']} jobs)"
             )
     return 0

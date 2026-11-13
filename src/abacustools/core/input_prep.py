@@ -6,7 +6,6 @@ import difflib
 import json
 import os
 import re
-import shutil
 import warnings
 from copy import deepcopy
 from dataclasses import dataclass
@@ -24,6 +23,15 @@ from abacustools.io.abacus import (
     ReadInput,
     WriteInput,
     WriteKpt,
+)
+from abacustools.io.atomic import (
+    atomic_copy,
+    atomic_symlink,
+    backup_directory,
+    install_directory,
+    remove_directory,
+    restore_directory,
+    staging_directory,
 )
 from abacustools.io.pseudo import UPF
 from abacustools.io.stru import MASS_DICT, AbacusATOM, AbacusSTRU
@@ -575,15 +583,17 @@ def _resource_assignments(
 def _install_resources(
     resources: Mapping[Path, str], destination: Path, copy_resources: bool
 ) -> None:
+    """Install resolved resources, replacing an existing file atomically.
+
+    The files are written to a temporary sibling first, so a failed copy or
+    link creation leaves the previous resource untouched.
+    """
     for source, filename in resources.items():
         target = destination / filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists() or target.is_symlink():
-            target.unlink()
         if copy_resources:
-            shutil.copy2(source, target)
+            atomic_copy(source, target)
         else:
-            target.symlink_to(source)
+            atomic_symlink(source, target)
 
 
 _FOLDER_FIELD = re.compile(r"^(?P<name>[xi])(?:\[(?P<index>[^\]]*)\])?$")
@@ -660,9 +670,49 @@ def _folder_name(source: Path, index: int, syntax: Optional[str]) -> str:
         return f"{index:06d}"
     value = _render_folder_name(syntax, source.name, index)
     folder = Path(value)
-    if not value or folder.is_absolute() or ".." in folder.parts:
+    if (
+        not value
+        or folder.is_absolute()
+        or folder.drive
+        or ".." in folder.parts
+        or not folder.parts
+    ):
         raise InputPreparationError(f"folder syntax escapes output directory: {syntax}")
-    return str(folder)
+    return folder.as_posix()
+
+
+def job_relative_path(value: Any, *, name: str, default: str) -> str:
+    """Validate a file name that INPUT says lives inside the job directory.
+
+    ``stru_file`` and ``kpoint_file`` are written as given, so an absolute path
+    or a ``..`` component would make the generated job reference or overwrite a
+    file outside its own directory.  A nested relative path is allowed.
+
+    Args:
+        value: Value read from an INPUT template or set with ``--set``.
+        name: INPUT keyword, used in the error message.
+        default: File name used when the value is unset or empty.
+
+    Returns:
+        The validated path, relative to the job directory.
+
+    Raises:
+        InputPreparationError: When the value is absolute or leaves the job
+            directory.
+    """
+    if value is None:
+        return default
+    text = str(value).strip()
+    if not text:
+        return default
+    path = Path(text)
+    if path.is_absolute() or path.drive or "\\" in text or ".." in path.parts:
+        raise InputPreparationError(
+            f"{name} must stay inside the job directory; got {text!r}"
+        )
+    if not path.parts:
+        return default
+    return path.as_posix()
 
 
 def available_job_types() -> tuple[str, ...]:
@@ -1233,25 +1283,44 @@ class InputPreparer:
         variant = (self.orb_variant or "").lower()
         return bool(variant) and variant in self.orb_variants
 
-    def _destination(self, source: Path, index: int) -> Path:
-        base = self.output_dir / _folder_name(source, index, self.folder_syntax)
-        if self.overwrite and base.exists():
-            if base.is_dir() and not base.is_symlink():
-                shutil.rmtree(base)
-            else:
-                base.unlink()
-            return base
+    def _destination(
+        self, source: Path, index: int, reserved: Optional[set[Path]] = None
+    ) -> Path:
+        """Return the job directory, without touching an existing one.
+
+        The destination may not be the output directory itself or leave it,
+        which rejects a folder syntax such as ``.`` or ``../x``.  An existing
+        job is only replaced later, after the new directory has been written
+        completely, so a failure never removes the old job.
+        """
+        name = _folder_name(source, index, self.folder_syntax)
+        root = self.output_dir.resolve()
+        base = self.output_dir / name
+        resolved = base.resolve()
+        if resolved == root or not resolved.is_relative_to(root):
+            raise InputPreparationError(
+                f"folder syntax escapes output directory: {self.folder_syntax or name!r}"
+            )
         candidate = base
-        suffix = 1
-        while candidate.exists() or candidate.is_symlink():
-            candidate = Path(f"{base}.{suffix}")
-            suffix += 1
+        if not self.overwrite:
+            suffix = 1
+            while (
+                candidate.exists()
+                or candidate.is_symlink()
+                or (reserved is not None and candidate.resolve() in reserved)
+            ):
+                candidate = Path(f"{base}.{suffix}")
+                suffix += 1
+        if reserved is not None:
+            reserved.add(candidate.resolve())
         return candidate
 
     @staticmethod
     def _source_kpt_path(inputs: Mapping[str, Any], source: Path) -> Optional[Path]:
         """Return the KPT file next to the source structure, if one exists."""
-        filename = str(inputs.get("kpoint_file", "KPT"))
+        filename = job_relative_path(
+            inputs.get("kpoint_file"), name="kpoint_file", default="KPT"
+        )
         path = source.parent / filename
         return path if path.is_file() else None
 
@@ -1299,26 +1368,28 @@ class InputPreparer:
         )
 
     def _write_kpt(self, inputs: Mapping[str, Any], source: Path, destination: Path) -> None:
-        filename = str(inputs.get("kpoint_file", "KPT"))
-        (destination / filename).parent.mkdir(parents=True, exist_ok=True)
+        filename = job_relative_path(
+            inputs.get("kpoint_file"), name="kpoint_file", default="KPT"
+        )
+        target = destination / filename
         if self.kpt is not None:
-            WriteKpt(self.kpt, destination / filename, model=self.kpt_model)
+            WriteKpt(self.kpt, target, model=self.kpt_model)
             return
         if IsEnabled(inputs.get("gamma_only")) or IsEnabled(inputs.get("kspacing")):
             return
         source_kpt = self._source_kpt_path(inputs, source)
         if source_kpt is not None:
             if self.copy_resources:
-                shutil.copy2(source_kpt, destination / filename)
+                atomic_copy(source_kpt, target)
             else:
-                (destination / filename).symlink_to(source_kpt.resolve())
+                atomic_symlink(source_kpt.resolve(), target)
             return
         warnings.warn(
             f"no KPT file found for {source.name}; writing a 1x1x1 Gamma mesh. "
             "Pass --kpt, or set kspacing/gamma_only in INPUT, to choose the mesh.",
             stacklevel=2,
         )
-        WriteKpt([1, 1, 1, 0, 0, 0], destination / filename, model="gamma")
+        WriteKpt([1, 1, 1, 0, 0, 0], target, model="gamma")
 
     def _apply_orbital_cutoff(
         self, inputs: dict[str, Any], resources: Mapping[Path, str]
@@ -1377,38 +1448,96 @@ class InputPreparer:
             )
 
     def run(self) -> list[PreparedJob]:
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        inputs_template = self._base_inputs()
-        pp_cutoffs = _recommended_cutoffs(self.pp_path)
-        jobs = []
-        for index, source in enumerate(self._sources()):
-            structure = AbacusSTRU.read(source, fmt=self.filetype)
-            if structure is None:
-                raise InputPreparationError(f"failed to read structure: {source}")
-            inputs = deepcopy(inputs_template)
-            basis = str(inputs.get("basis_type", "pw")).lower()
-            resources, pseudopotentials = self._prepare_structure(
-                source, structure, basis
-            )
-            self._set_initial_magnets(structure)
-            self._dftu_inputs(inputs, structure)
-            if basis.startswith("lcao"):
-                self._apply_orbital_cutoff(inputs, resources)
-            elif "ecutwfc" not in inputs:
-                recommendations = [pp_cutoffs[element] for element in _unique(structure.elements) if element in pp_cutoffs]
-                if recommendations:
-                    inputs["ecutwfc"] = max(recommendations)
-            if self.nspin == 4:
-                self._check_spin_orbit_pseudopotentials(pseudopotentials)
-            self._reconcile_ksampling(inputs, source)
-            self._warn_about_vacuum(source, structure)
+        """Prepare every source, touching existing jobs only after success.
 
-            destination = self._destination(source, index)
-            destination.mkdir(parents=True, exist_ok=False)
-            WriteInput(inputs, destination / "INPUT")
-            if not structure.write(destination / "STRU"):
-                raise InputPreparationError(f"failed to write structure: {destination / 'STRU'}")
-            _install_resources(resources, destination, self.copy_resources)
-            self._write_kpt(inputs, source, destination)
-            jobs.append(PreparedJob(path=destination, source=source))
-        return jobs
+        Each job is assembled in a hidden staging directory next to its
+        destination.  Only when every file of every job has been written is a
+        destination replaced, and a failure during that promotion restores the
+        jobs that were already installed.  A failure therefore never leaves a
+        half-written job in place of an existing one.
+        """
+        inputs_template = self._base_inputs()
+        # Validate the names before creating the output directory, so an INPUT
+        # template that points outside a job fails without touching anything.
+        job_relative_path(
+            inputs_template.get("stru_file"), name="stru_file", default="STRU"
+        )
+        job_relative_path(
+            inputs_template.get("kpoint_file"), name="kpoint_file", default="KPT"
+        )
+        sources = self._sources()
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        pp_cutoffs = _recommended_cutoffs(self.pp_path)
+        reserved: set[Path] = set()
+        # (staging directory, final directory, source)
+        staged: list[tuple[Path, Path, Path]] = []
+        try:
+            for index, source in enumerate(sources):
+                structure = AbacusSTRU.read(source, fmt=self.filetype)
+                if structure is None:
+                    raise InputPreparationError(f"failed to read structure: {source}")
+                inputs = deepcopy(inputs_template)
+                basis = str(inputs.get("basis_type", "pw")).lower()
+                resources, pseudopotentials = self._prepare_structure(
+                    source, structure, basis
+                )
+                self._set_initial_magnets(structure)
+                self._dftu_inputs(inputs, structure)
+                if basis.startswith("lcao"):
+                    self._apply_orbital_cutoff(inputs, resources)
+                elif "ecutwfc" not in inputs:
+                    recommendations = [pp_cutoffs[element] for element in _unique(structure.elements) if element in pp_cutoffs]
+                    if recommendations:
+                        inputs["ecutwfc"] = max(recommendations)
+                if self.nspin == 4:
+                    self._check_spin_orbit_pseudopotentials(pseudopotentials)
+                self._reconcile_ksampling(inputs, source)
+                self._warn_about_vacuum(source, structure)
+
+                stru_filename = job_relative_path(
+                    inputs.get("stru_file"), name="stru_file", default="STRU"
+                )
+                job_relative_path(
+                    inputs.get("kpoint_file"), name="kpoint_file", default="KPT"
+                )
+                destination = self._destination(source, index, reserved)
+                staging = staging_directory(destination)
+                staged.append((staging, destination, source))
+                WriteInput(inputs, staging / "INPUT")
+                if not structure.write(staging / stru_filename, fmt="stru"):
+                    raise InputPreparationError(
+                        f"failed to write structure: {staging / stru_filename}"
+                    )
+                _install_resources(resources, staging, self.copy_resources)
+                self._write_kpt(inputs, source, staging)
+
+            backup_root = backup_directory(self.output_dir)
+            installed: list[tuple[Path, Optional[Path]]] = []
+            try:
+                for staging, destination, _ in staged:
+                    backup = install_directory(
+                        staging,
+                        destination,
+                        backup_dir=backup_root,
+                        overwrite=self.overwrite,
+                    )
+                    installed.append((destination, backup))
+            except BaseException:
+                for destination, backup in reversed(installed):
+                    restore_directory(destination, backup)
+                raise
+            else:
+                remove_directory(backup_root)
+            finally:
+                # Keep a non-empty backup directory if restoring failed, so a
+                # displaced job can still be recovered by hand.
+                if backup_root.is_dir() and not any(backup_root.iterdir()):
+                    remove_directory(backup_root)
+        finally:
+            for staging, _, _ in staged:
+                remove_directory(staging)
+
+        return [
+            PreparedJob(path=destination, source=source)
+            for _, destination, source in staged
+        ]

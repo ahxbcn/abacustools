@@ -1617,3 +1617,125 @@ def test_prepare_rejects_an_unknown_dftu_orbital(tmp_path: Path) -> None:
             dftu=True,
             dftu_param={"H": ["s", 4.0]},
         )
+
+
+def _stru_for(symbol: str) -> str:
+    return f"""\
+ATOMIC_SPECIES
+{symbol} 1.0
+
+LATTICE_CONSTANT
+1.0
+
+LATTICE_VECTORS
+3 0 0
+0 3 0
+0 0 3
+
+ATOMIC_POSITIONS
+Cartesian
+
+{symbol}
+0.0
+1
+0 0 0
+"""
+
+
+@pytest.mark.parametrize("syntax", [".", "./"])
+def test_prepare_rejects_the_output_directory_as_a_job(
+    tmp_path: Path, syntax: str
+) -> None:
+    """A folder syntax that resolves to the output root must not erase it."""
+    source, library = _source_and_library(tmp_path)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    marker = runs / "DO_NOT_DELETE.txt"
+    marker.write_text("keep me", encoding="utf-8")
+
+    with pytest.raises(InputPreparationError, match="escapes output directory"):
+        InputPreparer(
+            source,
+            output_dir=runs,
+            filetype="stru",
+            basis="pw",
+            pp_path=library,
+            kpt=[1, 1, 1],
+            folder_syntax=syntax,
+            overwrite=True,
+        ).run()
+
+    assert marker.read_text(encoding="utf-8") == "keep me"
+    assert sorted(path.name for path in runs.iterdir()) == ["DO_NOT_DELETE.txt"]
+
+
+def test_prepare_preserves_an_existing_job_when_a_later_source_fails(
+    tmp_path: Path,
+) -> None:
+    """No destination is replaced until every source has been prepared."""
+    source, library = _source_and_library(tmp_path)
+    helium = tmp_path / "helium.stru"
+    helium.write_text(_stru_for("He"), encoding="utf-8")
+
+    runs = tmp_path / "runs"
+    existing = runs / "000000"
+    existing.mkdir(parents=True)
+    (existing / "INPUT").write_text("old INPUT", encoding="utf-8")
+
+    with pytest.raises(InputPreparationError, match="missing pseudopotential"):
+        InputPreparer(
+            [source, helium],
+            output_dir=runs,
+            filetype="stru",
+            basis="pw",
+            pp_path=library,
+            kpt=[1, 1, 1],
+            overwrite=True,
+        ).run()
+
+    assert (existing / "INPUT").read_text(encoding="utf-8") == "old INPUT"
+    assert not (existing / "STRU").exists()
+    assert not any(path.name.startswith(".abacustools-") for path in runs.iterdir())
+
+
+@pytest.mark.parametrize("keyword", ["kpoint_file", "stru_file"])
+@pytest.mark.parametrize("value", ["/tmp/outside/file", "../file"])
+def test_prepare_rejects_a_job_relative_name_that_escapes(
+    tmp_path: Path, keyword: str, value: str
+) -> None:
+    source, library = _source_and_library(tmp_path)
+
+    with pytest.raises(InputPreparationError, match=f"{keyword} must stay inside"):
+        InputPreparer(
+            source,
+            output_dir=tmp_path / "runs",
+            filetype="stru",
+            basis="pw",
+            pp_path=library,
+            kpt=[1, 1, 1],
+            set_params={keyword: value},
+        ).run()
+
+    assert not (tmp_path / "runs").exists()
+
+
+def test_prepare_writes_the_structure_file_named_by_input(tmp_path: Path) -> None:
+    """INPUT's stru_file and the file written into the job agree."""
+    source, library = _source_and_library(tmp_path)
+
+    job = InputPreparer(
+        source,
+        output_dir=tmp_path / "jobs",
+        filetype="stru",
+        basis="pw",
+        pp_path=library,
+        kpt=[1, 1, 1],
+        copy_resources=True,
+        set_params={"stru_file": "POSCAR"},
+    ).run()[0].path
+
+    assert ReadInput(job / "INPUT").get("stru_file") == "POSCAR"
+    assert (job / "POSCAR").is_file()
+    assert not (job / "STRU").exists()
+    report = validate_job(job)
+    assert not any("missing" in issue.message.lower() for issue in report.issues)
