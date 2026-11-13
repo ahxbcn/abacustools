@@ -171,9 +171,9 @@ def prepare(args: argparse.Namespace) -> int:
 
 
 def _read_force_energy(job: Path, version: str, natoms: int) -> tuple[float, np.ndarray]:
-    from abacustools.data.abacus_result import get_result_from_job
+    from abacustools.data.task_result import get_result_from_task
 
-    result = get_result_from_job(job, ["energy", "force", "converged"], version)
+    result = get_result_from_task(job, ["energy", "force", "converged"], version)
     if not result["converged"]:
         raise RuntimeError(f"SCF calculation did not converge: {job}")
     if result["energy"] is None or not np.isfinite(float(result["energy"])):

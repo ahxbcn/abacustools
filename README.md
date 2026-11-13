@@ -11,7 +11,11 @@ postprocessing ABACUS DFT calculations.
 - Postprocess bands, DOS/PDOS, charge densities, trajectories, COHP/COOP,
   Mayer and DDEC bond orders, Bader/Hirshfeld charges, and Molden orbitals.
 - Run multi-step workflows for convergence, elastic, phonon, dielectric,
-  piezoelectric, BSSE, DFT+U, magnetic exchange, constrained magnetic Hessians, and related calculations.
+- Run multi-step workflows for convergence, elastic, phonon, dielectric,
+  piezoelectric, BSSE, DFT+U, magnetic exchange, constrained magnetic Hessians,
+  and related calculations.
+- Run force workflows such as vibration, `fdforce`, phonon,
+  thermal-conductivity and Gruneisen locally with an optional socket backend.
 - Search and download structures through OPTIMADE and the Materials Project.
 
 ## Install

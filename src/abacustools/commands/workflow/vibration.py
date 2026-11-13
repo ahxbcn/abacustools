@@ -745,10 +745,10 @@ def _write_modes_builtin(
 
 def _equilibrium_energy(job: Path, version: str) -> float | None:
     """Return the electronic energy of the equilibrium job in eV, or None."""
-    from abacustools.data.abacus_result import get_result_from_job
+    from abacustools.data.task_result import get_result_from_task
 
     try:
-        result = get_result_from_job(
+        result = get_result_from_task(
             str(job / _EQUILIBRIUM_TASK), param_names=["energy"], version=version
         )
     except Exception:
