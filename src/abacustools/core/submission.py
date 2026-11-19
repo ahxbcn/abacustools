@@ -9,6 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from abacustools.io.atomic import atomic_write_text
+
 from .config import CONFIG
 
 
@@ -139,7 +141,8 @@ def _write_task_scripts(
     for task in tasks:
         path = job / task / settings["filename"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
+        atomic_write_text(
+            path,
             _render(
                 settings["template"],
                 _task_context(workflow, task, settings["abacus_command"]),
@@ -239,7 +242,7 @@ def _write_workflow_launcher(
                     "fi",
                 ]
             )
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write_text(path, "\n".join(lines) + "\n", encoding="utf-8")
     path.chmod(0o755)
     return path
 
@@ -391,7 +394,18 @@ def write_batch_config(
         return None
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    names = [Path(path).name for path in paths]
+    root = output_dir.resolve()
+    names = []
+    for path in paths:
+        try:
+            name = Path(path).resolve().relative_to(root).as_posix()
+        except ValueError as error:
+            raise ValueError(
+                f"batch job directory is not below {output_dir}: {path}"
+            ) from error
+        if name in names:
+            raise ValueError(f"duplicate batch job directory name: {name}")
+        names.append(name)
     text = _render_tokens(
         settings["template"],
         {
@@ -402,7 +416,7 @@ def write_batch_config(
         },
     )
     path = output_dir / settings["filename"]
-    path.write_text(text, encoding="utf-8")
+    atomic_write_text(path, text)
     return {
         "config_file": path.name,
         "job_count": len(names),

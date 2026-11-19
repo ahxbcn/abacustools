@@ -12,6 +12,7 @@ import numpy as np
 
 from abacustools.core.constant import ANG_TO_BOHR, BOHR_TO_ANG
 from abacustools.data.unitcell import Unitcell
+from abacustools.io.atomic import atomic_output, atomic_write_text
 
 MASS_DICT = {
     "H": 1.0079,
@@ -1269,7 +1270,8 @@ class AbacusSTRU:
                         for atom in self.atoms
                     ]
                     ase_stru.set_velocities(velocities)
-                ase_stru.write(filename, format=fmt)
+                with atomic_output(filename) as temporary:
+                    ase_stru.write(str(temporary), format=fmt)
             else:
                 print(f"Error: unsupported format '{fmt}'.")
                 return False
@@ -2123,21 +2125,23 @@ def write_stru_file(
                     cc += "angle1 %f " % angle1[icoord + j]
             if angle2 and angle2[icoord + j] is not None:
                     cc += "angle2 %f " % angle2[icoord + j]
-            if constrain and constrain[icoord + j]:
-                if isinstance(constrain[icoord + j],list) and len(constrain[icoord + j]) == 3:
-                    cc += "sc " + " ".join(["1" if ic else "0" for ic in constrain[icoord + j]]) + " " 
-                elif isinstance(constrain[icoord + j],list) and len(constrain[icoord + j]) == 1:
-                    cc += "sc " + ("1" if constrain[icoord + j][0] else "0") + " "
-                elif not isinstance(constrain[icoord + j],list):
-                    cc += "sc " + ("1" if constrain[icoord + j] else "0") + " "
+            constraint = constrain[icoord + j] if constrain else None
+            if constraint:
+                if isinstance(constraint, (list, tuple)) and len(constraint) == 3:
+                    cc += "sc " + " ".join(["1" if ic else "0" for ic in constraint]) + " "
+                elif isinstance(constraint, (list, tuple)) and len(constraint) == 1:
+                    cc += "sc " + ("1" if constraint[0] else "0") + " "
+                elif not isinstance(constraint, (list, tuple)):
+                    cc += "sc " + ("1" if constraint else "0") + " "
                 else:
-                    print("ERROR: the constrain is not a list or a bool value, skip it")
-                    print("\t\tconstrain:",constrain[icoord + j])
-            if lambda_ and lambda_[icoord + j]:
-                if isinstance(lambda_[icoord + j],list):
-                    cc += "lambda " + " ".join([str(ic) for ic in lambda_[icoord + j]]) + " "
+                    print("ERROR: the constraint is not a list, tuple or bool value, skip it")
+                    print("\t\tconstraint:", constraint)
+            lambda_value = lambda_[icoord + j] if lambda_ else None
+            if lambda_value:
+                if isinstance(lambda_value, (list, tuple)):
+                    cc += "lambda " + " ".join(str(ic) for ic in lambda_value) + " "
                 else:
-                    cc += "lambda " + str(lambda_[icoord + j]) + " "
+                    cc += "lambda " + str(lambda_value) + " "
             cc += "\n"
         icoord += atom_number[i]
 
@@ -2145,9 +2149,7 @@ def write_stru_file(
         cc += "\nNUMERICAL_DESCRIPTOR\n"
         cc += dpks    
 
-    os.makedirs(os.path.dirname(os.path.abspath(struf)), exist_ok=True)
-    with open(struf,"w") as f1:
-        f1.write(cc)
+    atomic_write_text(struf, cc)
     
     return cc
 
@@ -2221,11 +2223,7 @@ def write_poscar(
         cc += "Cartesian\n"
         for i in range(len(velocities)):
             cc += "%17.11f %17.11f %17.11f\n" % tuple(velocities[i])
-    out_dir = os.path.dirname(poscar)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(poscar,"w") as f1:
-        f1.write(cc)
+    atomic_write_text(poscar, cc)
     return cc
 
 def get_total_property(stru_data: Dict[str, Any],

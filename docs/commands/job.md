@@ -72,6 +72,16 @@ When the k sampling is disabled (`kspacing 0`) and no KPT file is available, a
 layer (slab, wire or molecule) triggers a warning that suggests the
 three-value `kspacing` form with a large value along the vacuum.
 
+Every job is assembled in a temporary staging directory below the output
+directory and promoted only after all of its files have been written. With
+`--override`, an existing job directory is moved aside and replaced only at
+that point, and the previous jobs are restored if a later job of the same batch
+cannot be promoted. A failed run therefore leaves the pre-existing job
+directories untouched. `stru_file` and `kpoint_file` inherited from a template
+or set with `--set` must stay inside the job directory: absolute paths, `..`
+and a name that resolves to the output directory itself are rejected, and the
+structure is written under the name `stru_file` gives.
+
 The basis defaults of `basis_settings` (solver, diagonalization settings) are
 applied for the basis the job ends up using, so `--set basis_type pw` also
 selects the plane-wave solver. The basis may be given only once: `--basis` and
@@ -98,7 +108,8 @@ through an INPUT template (`--input`).
 Generated folder names default to a zero-padded index. `--folder-syntax` builds
 them from an f-string over `{x}` (the source file name) and `{i}` (the index),
 such as `{x[:-5]}` or `{i:03d}`; any other expression, conversion or path that
-escapes the output directory is rejected.
+escapes the output directory is rejected, including a name such as `.` that
+resolves to the output directory itself.
 
 A whole batch can be handed to a runner such as `abacustest` with one
 configuration file next to the generated directories:
@@ -112,7 +123,10 @@ abacustools job prepare -f 'structures/*.cif' -o runs/ --submit-config \
 `--submit-config` writes `submission.batch.filename` (`job.json`) into the
 output directory, with the generated directory names listed in the `{examples}`
 placeholder, so the `run_dft` entry of an abacustest or Bohrium job points at
-exactly the directories that were prepared. The template is the inline
+exactly the directories that were prepared. The names are relative to the
+output directory, so a nested `--folder-syntax` produces entries such as
+`000/water`, and the configuration itself is always written at the output root.
+The template is the inline
 `submission.batch.template`, or the file named by
 `submission.batch.template_file`:
 
@@ -292,7 +306,9 @@ install or remove without writing anything. New files are copied when the job
 already held copies and symlinked when it held symlinks; `--copy-resources` and
 `--symlink` force either. Only files whose name the old `STRU` referenced are
 removed, and when the new numerical orbitals carry a higher plane-wave cutoff
-than the job's `ecutwfc`, a warning reports the shortfall.
+than the job's `ecutwfc`, a warning reports the shortfall. The new `STRU` and
+resource files are staged before the job is changed; if installing them fails,
+the previous `STRU` and the old resource files are restored.
 
 ## job checkinput
 

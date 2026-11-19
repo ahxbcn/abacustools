@@ -166,3 +166,19 @@ def test_prepare_honours_the_configured_submit_default(
 
     document = json.loads((runs / "job.json").read_text(encoding="utf-8"))
     assert document["example"] == ["job"]
+
+
+def test_batch_config_lists_nested_job_directories(tmp_path: Path) -> None:
+    """Nested folder syntax keeps the config at the root and lists relative paths."""
+    runs = tmp_path / "runs"
+
+    result = write_batch_config(
+        runs,
+        [runs / "000" / "other", runs / "001" / "water"],
+        config=_config(generate=True, template=TEMPLATE),
+    )
+
+    document = json.loads((runs / "job.json").read_text(encoding="utf-8"))
+    assert result == {"config_file": "job.json", "job_count": 2, "template_file": None}
+    assert document["example"] == ["000/other", "001/water"]
+    assert not (runs / "000" / "job.json").exists()

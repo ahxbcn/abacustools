@@ -263,3 +263,39 @@ def test_honours_stru_file_named_by_input(tmp_path: Path, monkeypatch) -> None:
 
     assert "Si_ONCV.upf" in (job / "STRU_relaxed").read_text(encoding="utf-8")
     assert not (job / "STRU").exists()
+
+
+def test_switch_restores_the_job_when_installing_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A failure while applying the new files restores the old STRU and resources."""
+    import abacustools.core.resource_switch as resource_switch
+
+    lib_a = _library(tmp_path / "a", {"Si.upf": "a-pseudo", "Si.orb": "a-orbital"})
+    lib_b = _library(
+        tmp_path / "b",
+        {"Si_ONCV.upf": "b-pseudo", "Si_gga_7au_100Ry_2s2p1d.orb": "b-orbital"},
+    )
+    _configure(monkeypatch, {"a": lib_a, "b": lib_b})
+    job = _job(tmp_path)
+
+    real_install = resource_switch.install_file
+    calls = {"count": 0}
+
+    def flaky_install(staged, target, *, backup_dir):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("cannot install")
+        return real_install(staged, target, backup_dir=backup_dir)
+
+    monkeypatch.setattr(resource_switch, "install_file", flaky_install)
+
+    with pytest.raises(OSError, match="cannot install"):
+        switch_job_library(job, library="b", copy_resources=True)
+
+    assert (job / "STRU").read_text(encoding="utf-8") == STRU
+    assert (job / "Si.upf").read_text(encoding="utf-8") == "old-pseudo"
+    assert (job / "Si.orb").read_text(encoding="utf-8") == "old-orbital"
+    assert not (job / "Si_ONCV.upf").exists()
+    assert not (job / "Si_gga_7au_100Ry_2s2p1d.orb").exists()
+    assert not any(path.name.startswith(".abacustools-") for path in job.iterdir())

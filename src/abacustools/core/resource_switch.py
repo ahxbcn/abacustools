@@ -19,12 +19,22 @@ from typing import Any, Optional
 from abacustools.core.input_prep import (
     InputPreparationError,
     PathLike,
-    _install_resources,
     _orbital_cutoff,
     _unique,
+    job_relative_path,
     resolve_library_resource,
 )
 from abacustools.io.abacus import ReadInput
+from abacustools.io.atomic import (
+    atomic_copy,
+    atomic_symlink,
+    backup_directory,
+    install_file,
+    remove_directory,
+    restore_file,
+    set_aside,
+    staging_directory,
+)
 from abacustools.io.stru import AbacusSTRU
 
 #: Suffixes that a resource switch is allowed to replace in the job directory.
@@ -204,7 +214,9 @@ def switch_job_library(
     if not job.is_dir():
         raise InputPreparationError(f"job directory does not exist: {job}")
     inputs = read_job_inputs(job)
-    stru_filename = str(inputs.get("stru_file", "STRU"))
+    stru_filename = job_relative_path(
+        inputs.get("stru_file"), name="stru_file", default="STRU"
+    )
     stru_path = job / stru_filename
     if not stru_path.is_file():
         raise InputPreparationError(f"no {stru_filename} file in {job}")
@@ -280,14 +292,54 @@ def switch_job_library(
             atom.pp = pseudopotentials[atom.element]
         if is_lcao and atom.element in orbitals:
             atom.orb = orbitals[atom.element]
-    if not structure.write(str(stru_path), fmt="stru"):
-        raise InputPreparationError(f"failed to write {stru_path}")
 
-    resources = {res.path: res.filename for res in resolved_pp.values()}
-    resources.update({res.path: res.filename for res in resolved_orb.values()})
-    _install_resources(resources, job, copy_resources)
-    for name in removed:
-        (job / name).unlink()
+    # Stage the new STRU and every new resource first.  Only when all of them
+    # exist is the job changed, and a failure while installing restores the
+    # files that were already replaced, so the old library remains usable.
+    staging = staging_directory(job / "setpporb")
+    backup = backup_directory(job)
+    committed = False
+    try:
+        staged_stru = staging / stru_filename
+        if not structure.write(str(staged_stru), fmt="stru"):
+            raise InputPreparationError(f"failed to write {stru_path}")
+        resources: dict[str, Path] = {}
+        for resolved in (*resolved_pp.values(), *resolved_orb.values()):
+            resources[resolved.filename] = resolved.path
+        for filename, source in sorted(resources.items()):
+            if copy_resources:
+                atomic_copy(source, staging / filename)
+            else:
+                atomic_symlink(source, staging / filename)
+
+        installed: list[tuple[Path, Optional[Path]]] = []
+        set_aside_files: list[tuple[Path, Optional[Path]]] = []
+        try:
+            installed.append(
+                (stru_path, install_file(staged_stru, stru_path, backup_dir=backup))
+            )
+            for filename in sorted(resources):
+                target = job / filename
+                installed.append(
+                    (
+                        target,
+                        install_file(staging / filename, target, backup_dir=backup),
+                    )
+                )
+            for name in removed:
+                target = job / name
+                set_aside_files.append((target, set_aside(target, backup_dir=backup)))
+        except BaseException:
+            for target, previous in reversed(installed):
+                restore_file(target, previous)
+            for target, previous in reversed(set_aside_files):
+                restore_file(target, previous)
+            raise
+        committed = True
+    finally:
+        remove_directory(staging)
+        if committed or (backup.is_dir() and not any(backup.iterdir())):
+            remove_directory(backup)
 
     if is_lcao:
         _warn_below_orbital_cutoff(job, orbitals)

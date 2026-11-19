@@ -4,6 +4,7 @@ import os
 import re
 import sys
 
+from abacustools.io.atomic import atomic_write_text
 from abacustools.io.input_registry import load_input_registry
 
 def ReadInput(INPUTf: str = None, input_lines: str = None) -> Dict[str, Any]:
@@ -136,8 +137,7 @@ def WriteInput(input_context: Dict[str, any],
     else:
         out += ''.join(_format_param(k, v, 20) for k, v in input_context.items())
     
-    with open(INPUTf, 'w') as f1:
-        f1.write(out)
+    atomic_write_text(INPUTf, out)
 
 def kspacing2kpt(kspacing, cell):
     """
@@ -509,5 +509,4 @@ def WriteKpt(kpoint_list:List = [1,1,1,0,0,0],file_name:str = "KPT", model="gamm
     Raises:
         ValueError: If the model is unknown or the values do not match it.
     """
-    with open(file_name, "w") as f1:
-        f1.write(FormatKpt(kpoint_list, model))
+    atomic_write_text(file_name, FormatKpt(kpoint_list, model))

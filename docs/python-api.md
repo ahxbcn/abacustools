@@ -62,3 +62,44 @@ The same adapter can build a calculator from an existing ABACUS job with
 relaxation, cell-relaxation, NEB, MD, or `fixed_density()` band workflows.
 Use `result_to_dict()` or `write_result()` to place ASE results in the
 repository's JSON-compatible result format.
+
+## Socket workflow execution
+
+Prepared workflow tasks can also be executed from Python. The execution layer
+groups tasks that share a cell and an electronic-structure context, then uses
+one `AbacusSocketIO` session per group or falls back to a FileIO calculator:
+
+```python
+from abacustools.core.execution import (
+    load_task_specs,
+    plan_task_groups,
+    run_workflow_tasks,
+)
+from abacustools.integrations.abacuslite import profile_from_job
+
+job = "phonon-job"
+profile = profile_from_job(
+    job,
+    "mpirun -np 8 abacus",
+    fallback_dir=f"{job}/disp-0000",
+    omp_num_threads=1,
+)
+tasks = load_task_specs(job, ["disp-0000", "disp-0001"], workflow="phonon")
+groups = plan_task_groups(tasks)
+report = run_workflow_tasks(
+    job,
+    "phonon",
+    ["disp-0000", "disp-0001"],
+    profile=profile,
+    backend="socket",
+    resume=True,
+)
+```
+
+Each completed task gets a `result.json` next to its prepared `INPUT`/`STRU`.
+The force and energy readers in `abacustools.data.phonon` and
+`abacustools.commands.workflow.fdforce` use
+`abacustools.data.task_result.get_result_from_task`, which prefers that file
+and falls back to the running log. A result whose recorded structure hash no
+longer matches the task is ignored, so regenerating a prepare stage cannot
+silently reuse an old value.

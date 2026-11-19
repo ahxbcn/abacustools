@@ -34,6 +34,24 @@ def load_abacuslite():
     return Abacus, AbacusProfile
 
 
+def load_abacuslite_socket():
+    """Return the optional ``AbacusSocketIO`` class.
+
+    Socket support lives in the same package as the FileIO calculator, but it
+    is imported separately so a normal ASE FileIO workflow keeps working with
+    an older abacuslite that predates the socket driver.
+    """
+    try:
+        from abacuslite import AbacusSocketIO
+    except ImportError as error:
+        raise AbacusLiteUnavailableError(
+            "The optional 'abacuslite' package with the AbacusSocketIO driver "
+            "is required for socket workflows. Install a recent ABACUS ASE "
+            "interface and make it importable first."
+        ) from error
+    return AbacusSocketIO
+
+
 def abacuslite_available() -> bool:
     """Return whether the optional ABACUS ASE interface can be imported."""
     try:
@@ -57,6 +75,55 @@ def make_profile(
         command=command,
         pseudo_dir=pseudo_dir,
         orbital_dir=orbital_dir,
+        omp_num_threads=omp_num_threads,
+        **kwargs,
+    )
+
+
+def profile_from_job(
+    job: str | Path,
+    command: str = "abacus",
+    *,
+    pseudo_dir: Optional[str | Path] = None,
+    orbital_dir: Optional[str | Path] = None,
+    fallback_dir: Optional[str | Path] = None,
+    omp_num_threads: Optional[int] = None,
+    **kwargs: Any,
+):
+    """Build a profile whose resource directories fit an existing job.
+
+    ``abacuslite`` overwrites the ``pseudo_dir`` and ``orbital_dir`` of INPUT
+    with the values of the profile.  When the caller does not supply them
+    explicitly, reuse the directories recorded by the job's INPUT and resolve
+    relative paths against the job.  ``fallback_dir`` is used when INPUT does
+    not record a directory; workflow task directories are a convenient choice
+    there because ``write_abacus_job`` symlinks the referenced files into them.
+    """
+    from abacustools.core.job import read_job_input
+
+    job_path = Path(job).absolute()
+    inputs: dict[str, Any] = {}
+    input_path = job_path / "INPUT"
+    if input_path.is_file():
+        try:
+            inputs = read_job_input(job_path)
+        except (OSError, ValueError):
+            inputs = {}
+
+    default_dir = Path(fallback_dir).absolute() if fallback_dir is not None else job_path
+
+    def resolve(value: Any) -> Path:
+        if value is None:
+            return default_dir
+        path = Path(str(value)).expanduser()
+        return path if path.is_absolute() else job_path / path
+
+    return make_profile(
+        command,
+        pseudo_dir=resolve(pseudo_dir if pseudo_dir is not None else inputs.get("pseudo_dir")),
+        orbital_dir=resolve(
+            orbital_dir if orbital_dir is not None else inputs.get("orbital_dir")
+        ),
         omp_num_threads=omp_num_threads,
         **kwargs,
     )
@@ -210,6 +277,88 @@ def attach_calculator(atoms, calculator):
     return calculator
 
 
+def socket_calculator_from_structure(
+    structure,
+    profile,
+    *,
+    directory: str | Path,
+    unixsocket: Optional[str] = None,
+    port: Optional[int] = None,
+    timeout: Optional[float] = None,
+    inp: Optional[Mapping[str, Any]] = None,
+    pseudopotentials: Optional[Mapping[str, str]] = None,
+    basissets: Optional[Mapping[str, str]] = None,
+    kpts: Any = None,
+    **kwargs: Any,
+):
+    """Create an ``AbacusSocketIO`` for an ``AbacusSTRU``.
+
+    The task-level input parameters are passed through, except that the
+    socket driver always runs ``calculation=scf``.  The caller is responsible
+    for a fixed cell, a fixed atomic composition, and turning the requested
+    properties on through ``cal_force`` and ``cal_stress`` in ``inp``.
+    """
+    AbacusSocketIO = load_abacuslite_socket()
+    inferred_pp, inferred_orb = _structure_maps(structure)
+    calculator_kwargs: dict[str, Any] = {
+        "profile": profile,
+        "directory": Path(directory),
+        "unixsocket": unixsocket,
+        "port": port,
+        "timeout": timeout,
+        "inp": dict(inp or {}),
+    }
+    pp_files = dict(inferred_pp if pseudopotentials is None else pseudopotentials)
+    orb_files = dict(inferred_orb if basissets is None else basissets)
+    if pp_files:
+        calculator_kwargs["pseudopotentials"] = pp_files
+    if orb_files:
+        calculator_kwargs["basissets"] = orb_files
+    if kpts is not None:
+        calculator_kwargs["kpts"] = kpts
+    calculator_kwargs.update(kwargs)
+    return AbacusSocketIO(**calculator_kwargs)
+
+
+def socket_calculator_from_job(
+    job: str | Path,
+    profile,
+    *,
+    directory: str | Path,
+    unixsocket: Optional[str] = None,
+    port: Optional[int] = None,
+    timeout: Optional[float] = None,
+    inp: Optional[Mapping[str, Any]] = None,
+    **kwargs: Any,
+):
+    """Create an ``AbacusSocketIO`` from an existing ABACUS task directory.
+
+    INPUT, STRU and an explicit KPT are read with the same parser as the FileIO
+    adapter, so a workflow task keeps the electronic-structure settings that
+    its prepare stage wrote.  ``inp`` overrides those settings for the socket
+    session.
+    """
+    from abacustools.core.job import read_job_structure
+
+    job_path = Path(job).absolute()
+    inputs, stru_filename, structure = read_job_structure(job_path)
+    parameters = dict(inputs)
+    parameters.update(inp or {})
+    parameters.setdefault("stru_file", stru_filename)
+    kpts = _read_job_kpts(job_path, parameters)
+    return socket_calculator_from_structure(
+        structure,
+        profile,
+        directory=directory,
+        unixsocket=unixsocket,
+        port=port,
+        timeout=timeout,
+        inp=parameters,
+        kpts=kpts,
+        **kwargs,
+    )
+
+
 def _json_value(value: Any) -> Any:
     """Convert numpy values in ASE results to JSON-compatible values."""
     if isinstance(value, np.ndarray):
@@ -267,3 +416,59 @@ def write_result(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return result
+
+
+def write_task_result(
+    filename: str | Path,
+    calculator,
+    *,
+    task: Optional[str] = None,
+    structure_sha256: Optional[str] = None,
+    backend: Optional[str] = None,
+    converged: Optional[bool] = None,
+    normal_end: Optional[bool] = None,
+    trajectory: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Write the compact per-task result consumed by workflow postprocessing.
+
+    Only the values that the force and energy workflows need are kept, so a
+    FileIO result with eigenvalues does not inflate ``result.json``.  The
+    metadata lets the reader reject a result whose prepared structure was
+    regenerated after the calculation.
+    """
+    result = result_to_dict(calculator, trajectory=trajectory)
+    keep = {
+        "energy",
+        "free_energy",
+        "force",
+        "stress",
+        "converged",
+        "normal_end",
+        "trajectory",
+    }
+    compact = {key: value for key, value in result.items() if key in keep}
+    if "free_energy" not in compact and "energy" in compact:
+        compact["free_energy"] = compact["energy"]
+
+    if converged is None:
+        converged = getattr(calculator, "last_scf_converged", None)
+    if converged is not None:
+        compact["converged"] = bool(converged)
+    if normal_end is not None:
+        compact["normal_end"] = bool(normal_end)
+    if task is not None:
+        compact["task"] = str(task)
+    if backend is not None:
+        compact["backend"] = str(backend)
+    if structure_sha256 is not None:
+        compact["structure_sha256"] = str(structure_sha256)
+    compact["units"] = {
+        "energy": "eV",
+        "force": "eV/Angstrom",
+        "stress": "eV/Angstrom^3",
+    }
+
+    path = Path(filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(compact, indent=2, sort_keys=True) + "\n")
+    return compact

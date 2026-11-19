@@ -261,9 +261,9 @@ def read_forces(job: Path, version: str, expected_natoms: int) -> np.ndarray:
         RuntimeError: When the calculation did not converge, wrote no force, or
             wrote an array of the wrong shape.
     """
-    from abacustools.data.abacus_result import get_result_from_job
+    from abacustools.data.task_result import get_result_from_task
 
-    result = get_result_from_job(
+    result = get_result_from_task(
         job,
         param_names=["force", "converged"],
         version=version,
