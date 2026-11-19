@@ -23,6 +23,7 @@ from abacustools.data.mayer import (
     read_csr_matrix_blocks,
     read_density_matrix,
     read_density_matrix_develop,
+    read_develop_overlap,
     read_eig_occ,
     read_kpoint_table,
     read_kpoint_weights,
@@ -603,6 +604,149 @@ def test_analyze_mayer_bond_order_uses_dmr_by_default(tmp_path):
     assert all(path.endswith(".csr") for path in analysis.data_files)
 
 
+def _write_npz_hs_job(root):
+    """Write a gamma-only job whose H(R)/S(R) come from ``out_hsr 3`` NPZ."""
+
+    _write_develop_h2_job(root)
+    (root / "INPUT").write_text(
+        """INPUT_PARAMETERS
+calculation scf
+basis_type lcao
+nspin 2
+gamma_only 1
+out_hsr 3
+""",
+        encoding="utf-8",
+    )
+    output = root / "OUT.ABACUS"
+    hamiltonian = np.asarray([[0.0, -0.5], [-0.5, 0.0]])
+    _write_npz_matrix_blocks(
+        output / "sr_nao.npz", _full_npz_blocks(np.eye(2))
+    )
+    for spin in (1, 2):
+        _write_npz_matrix_blocks(
+            output / f"hrs{spin}_nao.npz", _full_npz_blocks(hamiltonian)
+        )
+    energies = np.asarray([-0.5, 0.5]) * RY_TO_EV
+    lines = [
+        "1     # ionic step",
+        " Electronic state energy (eV) and occupations",
+        " Spin number 2",
+    ]
+    for spin in (1, 2):
+        lines.append(
+            f" spin={spin} k-point=1/1 Cartesian=0 0 0 (1 plane wave)"
+        )
+        for band, (energy, occupation) in enumerate(zip(energies, (1.0, 0.0)), 1):
+            lines.append(f" {band} {energy:.16e} {occupation:.16e}")
+    (output / "eig_occ.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_detect_matrix_format_recognizes_npz_outputs(tmp_path):
+    """``out_hsr 3`` and ``out_dm_npz`` NPZ archives select the same layouts."""
+
+    hs_only = tmp_path / "npz-hs"
+    hs_only.mkdir()
+    _write_npz_matrix_blocks(hs_only / "sr_nao.npz", _full_npz_blocks(np.eye(2)))
+    _write_npz_matrix_blocks(hs_only / "hrs1_nao.npz", _full_npz_blocks(np.eye(2)))
+    assert detect_matrix_format(hs_only, out_dmk=0, out_mat_hs2=1) == "csr"
+    assert detect_matrix_format(hs_only, out_dmk=0) == "csr"
+
+    dmr_only = tmp_path / "npz-dmr"
+    dmr_only.mkdir()
+    _write_npz_matrix_blocks(
+        dmr_only / "output_DM0.npz", _full_npz_blocks(np.eye(2))
+    )
+    assert detect_matrix_format(dmr_only, out_dmk=0, out_dmr=1) == "dmr"
+    assert detect_matrix_format(dmr_only, out_dmk=0) == "dmr"
+
+
+def test_analyze_mayer_bond_order_reads_npz_hs_job(tmp_path):
+    """An ``out_hsr 3`` job is analyzed from the NPZ H(R)/S(R) archives."""
+
+    _write_npz_hs_job(tmp_path)
+    analysis = analyze_mayer_bond_order(tmp_path, pairs="1-2")
+
+    assert analysis.gamma_only is True
+    assert analysis.nspin == 2
+    assert analysis.basis_functions == 2
+    assert analysis.pairs[0].bond_order == pytest.approx(1.0)
+    assert analysis.pairs[0].distance == pytest.approx(0.7)
+    matrix_files = [
+        path for path in analysis.data_files if path.endswith((".npz", ".csr"))
+    ]
+    assert len(matrix_files) == 3
+    assert all(path.endswith(".npz") for path in matrix_files)
+
+
+def _write_npz_dm_job(root):
+    """Write a gamma-only job whose density matrices come from ``out_dm_npz``."""
+
+    _write_develop_h2_job(root)
+    (root / "INPUT").write_text(
+        """INPUT_PARAMETERS
+calculation scf
+basis_type lcao
+nspin 2
+gamma_only 1
+out_dm_npz 1
+""",
+        encoding="utf-8",
+    )
+    output = root / "OUT.ABACUS"
+    (output / "dmg1_nao.txt").unlink()
+    _write_npz_matrix_blocks(output / "sr_nao.npz", _full_npz_blocks(np.eye(2)))
+    density = np.asarray([[0.5, 0.5], [0.5, 0.5]])
+    for spin in (1, 2):
+        _write_npz_matrix_blocks(
+            output / f"output_DM{spin - 1}.npz", _full_npz_blocks(density)
+        )
+
+
+def test_analyze_mayer_bond_order_uses_npz_dmr(tmp_path):
+    """DM(R) NPZ output is detected through ``out_dm_npz``."""
+
+    _write_npz_dm_job(tmp_path)
+    analysis = analyze_mayer_bond_order(tmp_path, pairs="1-2")
+
+    assert analysis.gamma_only is True
+    assert analysis.nspin == 2
+    assert analysis.pairs[0].bond_order == pytest.approx(1.0)
+    assert all(path.endswith(".npz") for path in analysis.data_files)
+
+
+def test_read_develop_overlap_fourier_transforms_multi_r_npz(tmp_path):
+    """A multi-R NPZ overlap becomes ``S(k)`` with ``S(-R) = S(R)^dagger``."""
+
+    path = tmp_path / "sr_nao.npz"
+    s0 = np.asarray([[1.0, 0.5], [0.5, 1.0]])
+    # R = (1, 0, 0) stores only the (iat1 <= iat2) half of the block, so its
+    # lower triangle is reconstructed from the -R block of the same pair.
+    s_r = np.asarray([[0.1, 0.2j], [-0.2j, 0.3]])
+    blocks = _full_npz_blocks(s0)
+    for r in (1, -1):
+        blocks.update(
+            {
+                (iat1, iat2, r, 0, 0): block
+                for (iat1, iat2, _rx, _ry, _rz), block in _full_npz_blocks(s_r).items()
+            }
+        )
+    _write_npz_matrix_blocks(path, blocks)
+
+    overlap = read_develop_overlap(path, kpoint=(0.5, 0.0, 0.0))
+
+    np.testing.assert_allclose(overlap, s0 - 2.0 * s_r)
+    np.testing.assert_allclose(overlap, overlap.conj().T)
+
+
+def test_read_develop_overlap_rejects_gamma_npz_at_non_gamma_kpoint(tmp_path):
+    path = tmp_path / "sr_nao.npz"
+    _write_npz_matrix_blocks(path, _full_npz_blocks(np.eye(2)))
+
+    with pytest.raises(ValueError, match="gamma-folded"):
+        read_develop_overlap(path, kpoint=(0.5, 0.0, 0.0))
+
+
 def _stru(cell, fractional):
     """Build a structure whose atoms sit at the given fractional coordinates."""
     from abacustools.io.stru import AbacusATOM, AbacusSTRU
@@ -822,6 +966,49 @@ def _write_csr_matrix(path: Path, matrix: np.ndarray) -> None:
     """Write a minimal ABACUS gamma-only CSR matrix file."""
 
     _write_csr_matrix_blocks(path, {(0, 0, 0): matrix})
+
+
+def _write_npz_matrix_blocks(
+    path: Path,
+    blocks: dict[tuple[int, int, int, int, int], np.ndarray],
+    *,
+    atom_types: tuple[int, ...] = (0, 0),
+    orbital_counts: tuple[int, ...] = (1,),
+) -> None:
+    """Write a minimal ABACUS NPZ real-space matrix archive.
+
+    ``blocks`` maps ``(iat1, iat2, Rx, Ry, Rz)`` to the half-stored atom-pair
+    block, matching the ``mat_<iat1>_<iat2>_<Rx>_<Ry>_<Rz>`` arrays that
+    ABACUS writes.
+    """
+
+    payload: dict[str, np.ndarray] = {
+        "lattice_vectors": np.asarray(
+            [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0]
+        ),
+        "atom_info": np.asarray(
+            [[atom_type, 1.0, 0.0, 0.0, 0.0] for atom_type in atom_types],
+            dtype=float,
+        ),
+    }
+    for atom_type, count in enumerate(orbital_counts):
+        payload[f"orbital_info_{atom_type}"] = np.asarray(
+            [[1.0, 0.0, 0.0]] * count
+        )
+    for (iat1, iat2, rx, ry, rz), block in blocks.items():
+        payload[f"mat_{iat1}_{iat2}_{rx}_{ry}_{rz}"] = np.asarray(block)
+    np.savez(path, **payload)
+
+
+def _full_npz_blocks(matrix: np.ndarray) -> dict[tuple[int, int, int, int, int], np.ndarray]:
+    """Return the half-stored atom-pair blocks of a 2x2 gamma matrix."""
+
+    matrix = np.asarray(matrix)
+    return {
+        (0, 0, 0, 0, 0): matrix[0:1, 0:1],
+        (0, 1, 0, 0, 0): matrix[0:1, 1:2],
+        (1, 1, 0, 0, 0): matrix[1:2, 1:2],
+    }
 
 
 def _write_overlap(path: Path, off_diagonal: float) -> None:

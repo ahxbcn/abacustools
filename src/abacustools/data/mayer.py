@@ -10,6 +10,7 @@ from typing import Any, Iterable, Optional, Sequence
 import numpy as np
 
 from abacustools.core.constant import RY_TO_EV
+from abacustools.data.matrix_npz import read_npz_matrix_blocks
 from abacustools.data.symmetry import space_group_operations
 from abacustools.io.abacus import ReadInput
 from abacustools.io.stru import AbacusSTRU, periodic_lattice
@@ -458,6 +459,59 @@ def read_csr_matrix_blocks(
     return blocks
 
 
+def read_matrix_blocks(
+    matrix_file: str | Path,
+) -> dict[tuple[int, int, int], np.ndarray]:
+    """Read all real-space blocks of a text CSR or NPZ matrix file.
+
+    Args:
+        matrix_file: Path to an ABACUS ``.csr`` or ``.npz`` matrix output.
+
+    Returns:
+        The dense matrix of every stored ``R`` block, keyed by ``(Rx, Ry, Rz)``.
+
+    Raises:
+        FileNotFoundError: If the matrix file does not exist.
+        ValueError: If the file cannot be parsed.
+    """
+
+    path = Path(matrix_file)
+    if path.suffix.lower() == ".npz":
+        return read_npz_matrix_blocks(path)
+    return read_csr_matrix_blocks(path)
+
+
+def read_matrix(matrix_file: str | Path) -> np.ndarray:
+    """Read a gamma-point matrix from a text CSR or NPZ matrix file.
+
+    For a multi-R file the ``R = (0, 0, 0)`` block is returned, which is the
+    in-cell part of both the gamma-folded H/S matrices and the real-space
+    density matrix.
+
+    Raises:
+        ValueError: If the path is neither a ``.csr`` nor a ``.npz`` matrix.
+    """
+
+    path = Path(matrix_file)
+    if path.suffix.lower() not in (".csr", ".npz"):
+        raise ValueError(
+            f"{path}: expected an ABACUS '.csr' or '.npz' matrix file"
+        )
+    return _gamma_block(read_matrix_blocks(path))
+
+
+def _gamma_block(
+    blocks: dict[tuple[int, int, int], np.ndarray],
+) -> np.ndarray:
+    """Return the ``R = (0, 0, 0)`` block of a real-space matrix."""
+
+    if (0, 0, 0) in blocks:
+        return blocks[(0, 0, 0)]
+    if len(blocks) == 1:
+        return next(iter(blocks.values()))
+    return next(reversed(blocks.values()))
+
+
 def read_csr_matrix(matrix_file: str | Path) -> np.ndarray:
     """Read an ABACUS gamma-only ``sr_nao.csr`` or ``hrs*_nao.csr`` matrix.
 
@@ -475,12 +529,7 @@ def read_csr_matrix(matrix_file: str | Path) -> np.ndarray:
         ValueError: If the CSR blocks are missing or inconsistent.
     """
 
-    blocks = read_csr_matrix_blocks(matrix_file)
-    if (0, 0, 0) in blocks:
-        return blocks[(0, 0, 0)]
-    if len(blocks) == 1:
-        return next(iter(blocks.values()))
-    return next(reversed(blocks.values()))
+    return _gamma_block(read_csr_matrix_blocks(matrix_file))
 
 
 def read_eig_occ(
@@ -1027,10 +1076,10 @@ def _highest_step_file(paths: list[Path], pattern: str) -> Path | None:
     return max(ranked, key=lambda item: item[0])[1]
 
 
-def _csr_overlap_file(output: Path) -> Path:
-    """Return the current-ABACUS gamma-point overlap matrix file."""
+def _overlap_matrix_file(output: Path) -> Path:
+    """Return the overlap matrix file, preferring text CSR over NPZ."""
 
-    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr"):
+    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr", "sr_nao.npz"):
         candidate = output / name
         if candidate.is_file():
             return candidate
@@ -1042,20 +1091,28 @@ def _csr_overlap_file(output: Path) -> Path:
     return output / "sr_nao.csr"
 
 
-def _csr_hamiltonian_file(output: Path, spin: int) -> Path:
+def _hamiltonian_matrix_file(output: Path, spin: int) -> Path:
     """Return the Hamiltonian matrix file for one collinear spin channel."""
 
-    candidates = [output / f"hrs{spin}_nao.csr"]
+    candidates = [
+        output / f"hrs{spin}_nao.csr",
+        output / f"hrs{spin}_nao.npz",
+    ]
     if spin == 1:
         candidates.append(output / "hrs_nao.csr")
+        candidates.append(output / "hrs_nao.npz")
     candidates.append(output / f"data-HR-sparse_SPIN{spin - 1}.csr")
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    for candidate in sorted(output.glob("hrs*_nao.csr")):
-        match = re.fullmatch(r"hrs(\d+)_nao\.csr", candidate.name)
-        if match and int(match.group(1)) == spin:
-            return candidate
+    for pattern, suffix in (
+        (r"hrs(\d+)_nao\.csr", ".csr"),
+        (r"hrs(\d+)_nao\.npz", ".npz"),
+    ):
+        for candidate in sorted(output.glob(f"hrs*_nao{suffix}")):
+            match = re.fullmatch(pattern, candidate.name)
+            if match and int(match.group(1)) == spin:
+                return candidate
     stepped = _highest_step_file(
         list(output.glob(f"hrs{spin}g*_nao.csr")),
         rf"hrs{spin}g(\d+)_nao\.csr",
@@ -1071,6 +1128,7 @@ def _dmr_file(output: Path, spin: int) -> Path:
     candidates = [
         output / f"dmrs{spin}_nao.csr",
         output / f"data-DMR-sparse_SPIN{spin - 1}.csr",
+        output / f"output_DM{spin - 1}.npz",
     ]
     for candidate in candidates:
         if candidate.is_file():
@@ -1087,18 +1145,20 @@ def _dmr_file(output: Path, spin: int) -> Path:
 def _has_dmr(output: Path) -> bool:
     """Return whether a develop- or LTS-style DM(R) output is present."""
 
-    return bool(list(output.glob("dmrs*_nao.csr"))) or bool(
-        list(output.glob("data-DMR-sparse_SPIN*.csr"))
+    return (
+        bool(list(output.glob("dmrs*_nao.csr")))
+        or bool(list(output.glob("data-DMR-sparse_SPIN*.csr")))
+        or bool(list(output.glob("output_DM*.npz")))
     )
 
 
 def _gamma_overlap_matrix(output: Path) -> tuple[Path, np.ndarray]:
     """Read the gamma-point overlap matrix from whichever output is present."""
 
-    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr"):
+    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr", "sr_nao.npz"):
         path = output / name
         if path.is_file():
-            return path, read_csr_matrix(path)
+            return path, read_matrix(path)
     for name in ("sk_nao.txt", "data-0-S"):
         path = output / name
         if path.is_file():
@@ -1109,7 +1169,7 @@ def _gamma_overlap_matrix(output: Path) -> tuple[Path, np.ndarray]:
             )
     raise FileNotFoundError(
         f"Cannot find gamma overlap matrix in {output}; expected sr_nao.csr, "
-        "sk_nao.txt, data-SR-sparse_SPIN0.csr or data-0-S"
+        "sr_nao.npz, sk_nao.txt, data-SR-sparse_SPIN0.csr or data-0-S"
     )
 
 
@@ -1124,35 +1184,39 @@ def detect_matrix_format(
     """Return the density-matrix or matrix layout to read.
 
     Density-matrix outputs are preferred for the develop version: ``out_dmk``
-    gives k-resolved DM(k), and ``out_dmr`` gives DM(R).  H(R)/S(R) and the
-    LTS layout are fallbacks for jobs that did not request a density matrix.
+    gives k-resolved DM(k), and ``out_dmr``/``out_dm_npz`` gives DM(R).  H(R)/
+    S(R), in text CSR or NPZ form, and the LTS layout are fallbacks for jobs
+    that did not request a density matrix.
 
     Args:
         output_dir: ABACUS ``OUT.*`` directory.
         out_dmk: Value of the ``out_dmk`` input parameter.
-        out_dmr: Value of the ``out_dmr`` input parameter.
+        out_dmr: Value of the ``out_dmr`` or ``out_dm_npz`` input parameter.
         out_mat_hs: Value of the legacy ``out_mat_hs`` input parameter.
-        out_mat_hs2: Value of the legacy ``out_mat_hs2`` input parameter.
+        out_mat_hs2: Value of the legacy ``out_mat_hs2`` or ``out_hsr`` input
+            parameter.
 
     Returns:
         str: ``"develop"`` for DM(k), ``"dmr"`` for DM(R), ``"csr"`` for
-        current-ABACUS H(R)/S(R), or ``"lts"`` for the legacy layout.
+        current-ABACUS H(R)/S(R) text CSR or NPZ, or ``"lts"`` for the legacy
+        layout.
     """
 
     has_dmk = bool(list(output_dir.glob("dm*_nao.txt")))
     has_dmr = _has_dmr(output_dir)
     has_lts = bool(list(output_dir.glob("data-*-S"))) or (output_dir / "SPIN1_DM").is_file()
-    has_csr = _csr_overlap_file(output_dir).is_file() and (
+    has_hs = _overlap_matrix_file(output_dir).is_file() and (
         bool(list(output_dir.glob("hrs*_nao.csr")))
+        or bool(list(output_dir.glob("hrs*_nao.npz")))
         or (output_dir / "data-HR-sparse_SPIN0.csr").is_file()
     )
-    if out_dmk == 1 and has_dmk:
+    if out_dmk and has_dmk:
         return "develop"
-    if out_dmr == 1 and has_dmr:
+    if out_dmr and has_dmr:
         return "dmr"
-    if out_mat_hs2 == 1 and has_csr:
+    if out_mat_hs2 and has_hs:
         return "csr"
-    if out_mat_hs == 1 and has_lts:
+    if out_mat_hs and has_lts:
         return "lts"
     if has_dmk:
         return "develop"
@@ -1160,7 +1224,7 @@ def detect_matrix_format(
         return "dmr"
     if has_lts:
         return "lts"
-    if has_csr:
+    if has_hs:
         return "csr"
     return "lts"
 
@@ -1568,7 +1632,7 @@ def _develop_overlap_file(output: Path, ik: int) -> Path:
     kpoint = output / f"sk{ik}_nao.txt"
     if kpoint.is_file():
         return kpoint
-    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr"):
+    for name in ("sr_nao.csr", "data-SR-sparse_SPIN0.csr", "sr_nao.npz"):
         candidate = output / name
         if candidate.is_file():
             return candidate
@@ -1580,16 +1644,17 @@ def _read_develop_overlap(
     *,
     kpoint: tuple[float, float, float] | None = None,
 ) -> np.ndarray:
-    """Read a develop overlap matrix from text or CSR output.
+    """Read a develop overlap matrix from text, CSR or NPZ output.
 
-    A multi-R CSR overlap is Fourier transformed to ``S(k)``.  A single
+    A multi-R CSR or NPZ overlap is Fourier transformed to ``S(k)``.  A single
     ``R = (0, 0, 0)`` block is the gamma-folded representation and is only
     valid at Gamma.
     """
 
-    if path.suffix != ".csr":
+    if path.suffix.lower() in (".csr", ".npz"):
+        blocks = read_matrix_blocks(path)
+    else:
         return read_overlap_matrix_develop(path)
-    blocks = read_csr_matrix_blocks(path)
     if len(blocks) == 1:
         if kpoint is not None and any(abs(value) > 1e-10 for value in kpoint):
             raise ValueError(
@@ -1640,6 +1705,7 @@ def analyze_mayer_bond_order(job: str | Path, *, cutoff: Optional[float] = None,
     out_dmr = max(
         int(_scalar(inputs.get("out_dmr", 0)) or 0),
         int(_scalar(inputs.get("out_dm1", 0)) or 0),
+        int(_scalar(inputs.get("out_dm_npz", 0)) or 0),
     )
     version = detect_matrix_format(
         output,
@@ -1682,14 +1748,14 @@ def analyze_mayer_bond_order(job: str | Path, *, cutoff: Optional[float] = None,
     if version == "csr":
         if not gamma_only:
             raise ValueError(
-                "Mayer analysis of the sr_nao.csr/hrs*_nao.csr output is "
-                "currently supported for gamma_only=1 runs"
+                "Mayer analysis of the sr_nao.csr/npz and hrs*_nao.csr/npz "
+                "output is currently supported for gamma_only=1 runs"
             )
         overlap_path = _required_file(
-            _csr_overlap_file(output),
+            _overlap_matrix_file(output),
             "current-ABACUS gamma overlap matrix",
         )
-        overlap = read_csr_matrix(overlap_path)
+        overlap = read_matrix(overlap_path)
         if overlap.shape != (basis_functions, basis_functions):
             raise ValueError(
                 "overlap dimension does not match NAO basis size "
@@ -1705,10 +1771,10 @@ def analyze_mayer_bond_order(job: str | Path, *, cutoff: Optional[float] = None,
         spin_factor = 2.0 if nspin == 2 else 1.0
         for spin in range(1, nspin + 1):
             hamiltonian_path = _required_file(
-                _csr_hamiltonian_file(output, spin),
+                _hamiltonian_matrix_file(output, spin),
                 f"Hamiltonian matrix for spin {spin}",
             )
-            hamiltonian = read_csr_matrix(hamiltonian_path)
+            hamiltonian = read_matrix(hamiltonian_path)
             if hamiltonian.shape != overlap.shape:
                 raise ValueError(
                     f"spin {spin}: Hamiltonian and overlap dimensions do not match"
@@ -1767,7 +1833,7 @@ def analyze_mayer_bond_order(job: str | Path, *, cutoff: Optional[float] = None,
                 _dmr_file(output, spin),
                 f"density matrix DM(R) for spin {spin}",
             )
-            blocks = read_csr_matrix_blocks(dmr_path)
+            blocks = read_matrix_blocks(dmr_path)
             if (0, 0, 0) in blocks and len(blocks) == 1:
                 density = blocks[(0, 0, 0)]
             elif len(blocks) == 1:

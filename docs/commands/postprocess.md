@@ -340,9 +340,11 @@ molecular-dynamics job the same way.
 
 Mayer bond orders can be analyzed from an ABACUS LCAO calculation. For the
 develop layout the density-matrix outputs are preferred: `out_dmk=1` writes
-DM(k), and `out_dmr=1` writes DM(R). The older LTS layout uses
-`out_mat_hs=1` (and `out_dm=1` for gamma-only jobs). H(R)/S(R) remains a
-fallback through `out_mat_hs2=1` or `out_hsr=1`:
+DM(k), and `out_dmr=1` writes DM(R) as text, while `out_dm_npz=1` writes it
+as `output_DM<n>.npz`. The older LTS layout uses `out_mat_hs=1` (and
+`out_dm=1` for gamma-only jobs). H(R)/S(R) remains a fallback through
+`out_mat_hs2=1` (`sr_nao.csr`/`hrs*_nao.csr`) or `out_hsr 3`/`out_hr_npz`,
+which write the same matrices as NPZ archives:
 
 ```text
 abacustools postprocess mayer -j JOB --cutoff 3.0
@@ -363,10 +365,18 @@ elements, periodic distances, and Mayer bond orders. It supports gamma-only
 and multi-k calculations with `nspin=1` or `nspin=2`, for the LTS output
 layout (`data-*-S` with `SPIN1_DM`/`SPIN2_DM` or `WFC_NAO_K*.txt`), the
 develop density-matrix layout (`dm*_nao.txt` with `out_dmk`, or
-`dmrs*_nao.csr` with `out_dmr`), and gamma-only ABACUS v3.11 H(R)/S(R) CSR
-output (`sr_nao.csr` with `hrs*_nao.csr` and `eig_occ.txt`). For the H(R)/S(R)
-fallback the density matrices are rebuilt from the Hamiltonian, overlap and
-occupations; DM(R) is used directly when it contains a single R block.
+`dmrs*_nao.csr`/`output_DM*.npz` with `out_dmr`/`out_dm_npz`), and gamma-only
+ABACUS v3.11 H(R)/S(R) output in text CSR or NPZ form (`sr_nao.csr`/
+`sr_nao.npz` with `hrs*_nao.csr`/`hrs*_nao.npz` and `eig_occ.txt`). An NPZ
+archive stores one half of each atom pair (`iat1 <= iat2`) per Bravais
+lattice vector; the reader rebuilds the square matrices with
+`M(R)[mu, nu] = conj(M(-R)[nu, mu])`. For the H(R)/S(R) fallback the density
+matrices are rebuilt from the Hamiltonian, overlap and occupations; DM(R) is
+used directly when it contains a single R block.
+
+A multi-R NPZ or CSR overlap is Fourier transformed to `S(k)` for the
+k-resolved population analyses, while a single `R = (0, 0, 0)` block is the
+gamma-folded matrix and is rejected at a non-Gamma k-point.
 
 A run that reduced the k-point mesh (`symmetry 1`) is analyzed on the full
 mesh. The analyzer reads the mesh and the irreducible k-points from

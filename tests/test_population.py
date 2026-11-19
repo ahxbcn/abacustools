@@ -97,6 +97,25 @@ def _write_overlap(path: Path, matrix: np.ndarray) -> None:
     )
 
 
+def _write_npz_overlap(path: Path, matrix: np.ndarray) -> None:
+    """Write a gamma-only ``sr_nao.npz`` archive for a two-orbital run."""
+
+    matrix = np.asarray(matrix)
+    np.savez(
+        path,
+        lattice_vectors=np.asarray(
+            [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0]
+        ),
+        atom_info=np.asarray(
+            [[0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0]]
+        ),
+        orbital_info_0=np.asarray([[1.0, 0.0, 0.0]]),
+        mat_0_0_0_0_0=matrix[0:1, 0:1],
+        mat_0_1_0_0_0=matrix[0:1, 1:2],
+        mat_1_1_0_0_0=matrix[1:2, 1:2],
+    )
+
+
 def _write_lts_overlap(path: Path, matrix: np.ndarray) -> None:
     lines = []
     for index in range(matrix.shape[0]):
@@ -341,6 +360,23 @@ def test_mulliken_gamma_population_and_overlap(tmp_path):
     assert analysis.expected_electrons == pytest.approx(2.0)
     assert analysis.total_electrons == pytest.approx(2.0)
     np.testing.assert_allclose([atom.population for atom in analysis.atoms], [1.0, 1.0])
+    assert analysis.bonds[0].value == pytest.approx(2.0 * 0.25 * 0.5)
+
+
+def test_mulliken_gamma_population_reads_npz_overlap(tmp_path):
+    """``sr_nao.npz`` replaces ``sk_nao.txt`` without a separate code path."""
+
+    root = _gamma_job(tmp_path)
+    output = root / "OUT.ABACUS"
+    (output / "sk_nao.txt").unlink()
+    _write_npz_overlap(output / "sr_nao.npz", OVERLAP)
+
+    analysis = analyze_population(root, method="mulliken-overlap")
+
+    assert analysis.total_electrons == pytest.approx(2.0)
+    np.testing.assert_allclose(
+        [atom.population for atom in analysis.atoms], [1.0, 1.0]
+    )
     assert analysis.bonds[0].value == pytest.approx(2.0 * 0.25 * 0.5)
 
 

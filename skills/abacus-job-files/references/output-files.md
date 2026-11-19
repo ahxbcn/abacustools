@@ -76,9 +76,9 @@ Written for `basis_type lcao`. The names and the indexing differ by branch:
 | --- | --- | --- | --- |
 | H(k), S(k) | `out_mat_hs 1` | `data-<ik>-H`, `data-<ik>-S`, `<ik>` zero-based | `hk<ik>_nao.txt`, `sk<ik>_nao.txt`, `<ik>` one-based |
 | density matrix (k space) | `out_dm` / `out_dmk` | `SPIN<n>_DM` | `dm_nao.txt`, `dmk<ik>_nao.txt`, `dms<n>_nao.txt` |
-| density matrix (real space) | `out_dm1` / `out_dmr` | `data-DMR-sparse_SPIN<n>.csr` | `dmrs<n>_nao.csr` |
+| density matrix (real space) | `out_dm1` / `out_dmr` | `data-DMR-sparse_SPIN<n>.csr` | `dmrs<n>_nao.csr`; `out_dm_npz` writes `output_DM<n>.npz` (`<n>` zero-based) |
 | NAO wavefunctions | `out_wfc_lcao 1` | `WFC_NAO_GAMMA<n>.TXT`, `WFC_NAO_K<n>.TXT` | `wf_nao.txt`, `wfk<ik>_nao.txt`, `wfs<n>_nao.txt` |
-| H(R), S(R) | `out_mat_hs2 1` / `out_hsr 1` | `data-HR-sparse_SPIN<n>.csr`, `data-SR-sparse_SPIN0.csr` | `hrs<n>_nao.csr`, `sr_nao.csr` |
+| H(R), S(R) | `out_mat_hs2 1` / `out_hsr 1` | `data-HR-sparse_SPIN<n>.csr`, `data-SR-sparse_SPIN0.csr` | `hrs<n>_nao.csr`, `sr_nao.csr`; `out_hsr 3` writes `hrs<n>_nao.npz`, `sr_nao.npz` |
 | kinetic matrix T(R) | `out_mat_t 1` / `out_mat_tk` | `data-TR-sparse_SPIN0.csr` (k-space `data-<ik>-T`) | `tr_nao.csr` (k-space `tk..._nao.txt`) |
 | position matrix r(R) | `out_mat_r 1` | `data-rR-sparse.csr` | `rr_nao.txt` (the input reference text documents `rxrs1_nao.csr`, `ryrs1_nao.csr`, `rzrs1_nao.csr`; the writer emits `rr_nao.txt`) |
 
@@ -89,7 +89,19 @@ Format and step conventions:
 - develop inserts `g<step>` when `out_app_flag 0` (`hk1s1g1_nao.txt`) and can
   write `.dat` instead of `.txt` for a binary wavefunction (`out_wfc_lcao 2`).
 - develop `out_hsr 0|1|2|3` selects disabled, text CSR, binary CSR `.dat`, or
-  `.npz`; `out_mat_hs2` is the legacy alias for `out_hsr 1`.
+  `.npz`; `out_mat_hs2` is the legacy alias for `out_hsr 1` and
+  `out_hsr_npz` the legacy boolean alias for `out_hsr 3`. Mode 3 writes the
+  H(R) archive as `hrs<n>_nao.npz` and the overlap as `sr_nao.npz`;
+  `out_hr_npz` writes the H(R) archive alone. A gamma-only run writes the
+  folded `R = (0, 0, 0)` representation, because `out_hr_npz` and
+  `out_dm_npz` are documented for `gamma_only 0`.
+- An NPZ matrix archive stores `lattice_vectors` (9 values, Bohr),
+  `atom_info` (`nat` rows: type index, atomic number, fractional xyz),
+  `orbital_info_<type>` (`nw` rows: `n`, `l`, `m`) and one
+  `mat_<iat1>_<iat2>_<Rx>_<Ry>_<Rz>` array per stored atom pair and lattice
+  vector. Only pairs with `iat1 <= iat2` are written; the missing half
+  follows from `M(R)[mu, nu] = conj(M(-R)[nu, mu])`. Writing NPZ needs an
+  ABACUS build with `-DENABLE_CNPY=1`.
 - develop NAO wavefunctions go to `OUT.<suffix>/` with `out_app_flag 1` (the
   default) and to `OUT.<suffix>/WFC/` with `out_app_flag 0`.
 - In the develop spin/spinor names, `s<n>` is the spin index; a non-gamma run
