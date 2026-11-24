@@ -137,19 +137,67 @@ modulus, and its pressure derivative to `eos_results.json` and `eos.png`.
 
 ## workflow vacancy
 
-Vacancy formation energies can be computed from a supercell with an empty atom:
+Vacancy formation energies can be computed for neutral and charged supercells:
 
 ```text
-abacustools workflow vacancy prepare -j JOB -s 2 2 2 -i 1 5
-abacustools workflow vacancy postprocess -j JOB
+abacustools workflow vacancy prepare -j JOB -s 2 2 2 -i 1 5 -q 0 1 -1
+abacustools workflow vacancy postprocess -j JOB \
+    --dielectric-results dielectric_results.json --fermi-level 0.25
 ```
 
-The prepare stage builds the pristine supercell, one defective supercell per
-requested atom index (the atom becomes an `empty` species), and reference
-elemental crystal jobs under `ref_element/`. After the cell-relaxation jobs and
-their `final_scf` follow-up have run, the postprocess stage computes
-`E_f = (E_defect + mu) - E_original * N_cells` and writes
-`vacancy_results.json`.
+The source `JOB` must already describe a converged host cell. By default the
+prepare stage builds the pristine supercell and every defect charge state from
+that fixed cell, so all final SCF calculations share the same lattice; use
+`--relax-cell` only when intentionally relaxing the host and defect cells
+independently. It also writes reference elemental crystal jobs under
+`ref_element/`. A charge state `q` uses ABACUS's electron-count convention
+`nelec_delta = -q`, so positive values mean electrons were removed. Without
+`--charge`, only the neutral state is generated and the historical task names
+are kept. With `--charge`, task names end in `_q<q>` (for example
+`vacancy_defect_1_Si_2_2_2_q1`).
+
+The final SCF jobs request `out_pot 2` and `out_app_flag 0` by default; the
+former is required by eFNV and the latter ensures each cube contains one frame.
+After the relaxation and final-SCF jobs have run, postprocessing computes
+
+```text
+E_f(q) = E_defect(q) + mu_removed - E_pristine + q (E_VBM + E_F) + E_corr
+```
+
+where `E_F` is the Fermi level relative to the VBM. `--vbm` supplies the
+absolute ABACUS VBM in eV. If it is omitted for a charged state, postprocessing
+reads the pristine `final_scf` eigenvalue table from `istate.info` (LTS) or
+`eig_occ.txt`/`eig.txt` (develop); pass `--vbm` when the occupations do not give
+a clean band gap. The default `--fermi-level 0` places the Fermi level at the
+VBM.
+
+Charged states use the anisotropic extended FNV (Kumagai-Oba) correction by
+default. It needs the supercell dielectric tensor, either as
+`--dielectric 12.0`, three diagonal values, a flat nine-value matrix, or through
+`--dielectric-results dielectric_results.json` from `workflow dielectric`.
+`--correction none` reports the uncorrected charged formation energy instead.
+The correction reads the electrostatic-potential cubes written by the pristine
+and charged final SCFs and samples atomic-site potentials outside the
+Wigner-Seitz region. The implementation follows the anisotropic Ewald
+formulation of `pydefect`/`doped`; it is intended for norm-conserving
+pseudopotentials with PW or NAO bases, as in ordinary ABACUS defect work.
+
+The site potential is a spherical average around each atom because a cube does
+not carry the core-potential values printed directly by some other codes. Check
+convergence of this choice with `--site-radius` and `--site-inner-radius`.
+`--defect-region-radius` overrides the default sampling radius, and
+`--excluded-indices` removes one-based defect-cube atoms from the sampling
+region, which is useful for layered materials where the charge stays in one
+layer. The JSON report records the point-charge and alignment terms, the
+sampling sites, the standard error, the dielectric tensor, and the potential
+cube paths. A large correction error or a potential-difference plateau that has
+not formed indicates that the supercell, site radius, or sampling region must
+be improved before using the result.
+
+Results are written to `vacancy_results.json` under `JOB`. Each charge state
+records `raw_formation_energy_ev`, `fermi_level_term_ev`,
+`finite_size_correction_ev`, and the final `formation_energy_ev`, in addition
+to the backward-compatible `vacancy_formation_energy` key.
 
 ## workflow bsse
 

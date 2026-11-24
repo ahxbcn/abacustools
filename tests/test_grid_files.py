@@ -109,6 +109,19 @@ def test_documented_pot_es_name_is_recognised(tmp_path: Path) -> None:
     assert found[0].naming == DEVELOP
 
 
+def test_develop_potential_in_the_pot_subdirectory_is_recognised(tmp_path: Path) -> None:
+    outdir = _outdir(tmp_path)
+    potential_dir = outdir / "POT"
+    potential_dir.mkdir()
+    (potential_dir / "potesg7.cube").write_text("cube", encoding="utf-8")
+
+    found = grid_files(outdir, "potential_es")
+
+    assert found[0].path == potential_dir / "potesg7.cube"
+    assert found[0].naming == DEVELOP
+    assert found[0].step == 7
+
+
 def test_charge_selection_reads_both_conventions(tmp_path: Path) -> None:
     lts = _outdir(tmp_path / "lts", "SPIN1_CHG.cube", "SPIN2_CHG.cube")
     develop = _outdir(tmp_path / "develop", "chgs1.cube", "chgs2.cube")

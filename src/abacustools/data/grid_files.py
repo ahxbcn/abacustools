@@ -122,13 +122,19 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _LTS_CHARGE.match(name)
     if match:
         return GridFile(
-            Path(name), "charge", LTS, spin=int(match.group(1)),
+            Path(name),
+            "charge",
+            LTS,
+            spin=int(match.group(1)),
             initial=bool(match.group(2)),
         )
     match = _DEVELOP_CHARGE.match(name)
     if match:
         return GridFile(
-            Path(name), "charge", DEVELOP, spin=int(match.group(1) or 1),
+            Path(name),
+            "charge",
+            DEVELOP,
+            spin=int(match.group(1) or 1),
             step=int(match.group(2)) if match.group(2) else None,
             initial=bool(match.group(3)),
         )
@@ -138,7 +144,10 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _DEVELOP_TAU.match(name)
     if match:
         return GridFile(
-            Path(name), "tau", DEVELOP, spin=int(match.group(1) or 1),
+            Path(name),
+            "tau",
+            DEVELOP,
+            spin=int(match.group(1) or 1),
             step=int(match.group(2)) if match.group(2) else None,
         )
     match = _LTS_ELF_SPIN.match(name)
@@ -149,25 +158,36 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _DEVELOP_ELF_SPIN.match(name)
     if match:
         return GridFile(
-            Path(name), "elf", DEVELOP, spin=int(match.group(1)),
+            Path(name),
+            "elf",
+            DEVELOP,
+            spin=int(match.group(1)),
             step=int(match.group(2)) if match.group(2) else None,
         )
     match = _DEVELOP_ELF.match(name)
     if match:
         return GridFile(
-            Path(name), "elf_total", DEVELOP,
+            Path(name),
+            "elf_total",
+            DEVELOP,
             step=int(match.group(1)) if match.group(1) else None,
         )
     match = _LTS_POTENTIAL.match(name)
     if match:
         return GridFile(
-            Path(name), "potential", LTS, spin=int(match.group(1)),
+            Path(name),
+            "potential",
+            LTS,
+            spin=int(match.group(1)),
             initial=bool(match.group(2)),
         )
     match = _DEVELOP_POTENTIAL.match(name)
     if match:
         return GridFile(
-            Path(name), "potential", DEVELOP, spin=int(match.group(1) or 1),
+            Path(name),
+            "potential",
+            DEVELOP,
+            spin=int(match.group(1) or 1),
             step=int(match.group(2)) if match.group(2) else None,
             initial=bool(match.group(3)),
         )
@@ -176,7 +196,9 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _DEVELOP_POTENTIAL_ES.match(name)
     if match:
         return GridFile(
-            Path(name), "potential_es", DEVELOP,
+            Path(name),
+            "potential_es",
+            DEVELOP,
             step=int(match.group(1)) if match.group(1) else None,
         )
     match = _DEVELOP_LDOS.match(name)
@@ -189,7 +211,9 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _LTS_PARTIAL_CHARGE.match(name)
     if match:
         return GridFile(
-            Path(name), "partial_charge", LTS,
+            Path(name),
+            "partial_charge",
+            LTS,
             spin=int(match.group(4)),
             band=int(match.group(1)),
             kpoint=0 if match.group(2) == "GAMMA" else int(match.group(3)),
@@ -197,7 +221,9 @@ def _match_name(name: str) -> Optional[GridFile]:
     match = _DEVELOP_PARTIAL_CHARGE.match(name)
     if match:
         return GridFile(
-            Path(name), "partial_charge", DEVELOP,
+            Path(name),
+            "partial_charge",
+            DEVELOP,
             spin=int(match.group(2)),
             band=int(match.group(1)),
             kpoint=int(match.group(3)) if match.group(3) else 0,
@@ -229,7 +255,11 @@ def scan_grid_files(
     if not outdir.is_dir():
         raise GridFileError(f"output directory not found: {outdir}")
     files = []
-    for path in sorted(outdir.glob("*.cube")):
+    cube_files = list(outdir.glob("*.cube"))
+    potential_dir = outdir / "POT"
+    if potential_dir.is_dir():
+        cube_files.extend(potential_dir.glob("*.cube"))
+    for path in sorted(cube_files, key=lambda item: str(item.relative_to(outdir))):
         found = _match_name(path.name)
         if found is None:
             continue
@@ -283,9 +313,7 @@ def grid_files(
     requested = tuple(spins) if spins else tuple(sorted({item.spin for item in files}))
     selected: List[GridFile] = []
     for spin in requested:
-        candidates = [
-            item for item in files if item.spin == spin and item.initial == initial
-        ]
+        candidates = [item for item in files if item.spin == spin and item.initial == initial]
         if step is None:
             plain = [item for item in candidates if item.step is None]
             if plain:
@@ -299,9 +327,7 @@ def grid_files(
         if not chosen:
             detail = "initial" if initial else "final"
             where = "" if step is None else f" at step {step}"
-            raise GridFileError(
-                f"no {detail} {quantity} file for spin {spin}{where} in {outdir}"
-            )
+            raise GridFileError(f"no {detail} {quantity} file for spin {spin}{where} in {outdir}")
         selected.extend(chosen)
     namings = {item.naming for item in selected}
     if len(namings) > 1:

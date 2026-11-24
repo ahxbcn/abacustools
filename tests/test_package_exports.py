@@ -26,6 +26,9 @@ def test_from_import_pattern() -> None:
         AbacusAtomType,
         AbacusNAO,
         AbacusSTRU,
+        BandEdges,
+        EfnvCorrection,
+        EfnvSite,
         ReadInput,
         Unitcell,
         UPF,
@@ -35,6 +38,9 @@ def test_from_import_pattern() -> None:
     assert AbacusATOM.__name__ == "AbacusATOM"
     assert AbacusAtomType.__name__ == "AbacusAtomType"
     assert AbacusNAO.__name__ == "AbacusNAO"
+    assert BandEdges.__name__ == "BandEdges"
+    assert EfnvCorrection.__name__ == "EfnvCorrection"
+    assert EfnvSite.__name__ == "EfnvSite"
     assert Unitcell.__name__ == "Unitcell"
     assert UPF.__name__ == "UPF"
     assert callable(ReadInput)

@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import copy
+import re
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, cast
 
+import numpy as np
+
+from abacustools.data.grid_files import output_directory
+from abacustools.io.abacus import ReadInput
 from abacustools.io.stru import AbacusATOM, AbacusSTRU
 
 
@@ -130,16 +137,172 @@ def set_atom_empty(structure: AbacusSTRU, index: int) -> AbacusSTRU:
     return new
 
 
+@dataclass(frozen=True)
+class BandEdges:
+    """Band edges read from an ABACUS eigenvalue/occupation table."""
+
+    vbm_ev: float
+    cbm_ev: Optional[float]
+    band_gap_ev: Optional[float]
+    source: Path
+
+
+def _last_ionic_step(lines: list[str]) -> list[str]:
+    """Keep the last appended ionic-step block of an ``eig_occ.txt`` file."""
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if re.match(r"^\s*\d+\s+#\s*ionic step\s*$", line, re.IGNORECASE)
+    ]
+    return lines[starts[-1] :] if starts else lines
+
+
+def _read_band_levels(path: Path) -> list[tuple[float, float]]:
+    """Read all ``(energy, occupation)`` pairs from either file spelling."""
+    lines = _last_ionic_step(path.read_text(encoding="utf-8", errors="ignore").splitlines())
+    levels: list[tuple[float, float]] = []
+    spin_polarized = False
+    in_spin_block = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("BAND"):
+            spin_polarized = "Spin up" in stripped
+            in_spin_block = False
+            continue
+        if stripped.lower().startswith("spin=") and "k-point=" in stripped.lower():
+            in_spin_block = True
+            continue
+        values = stripped.split()
+        if not values or not values[0].isdigit() or len(values) < 3:
+            continue
+        try:
+            if stripped.startswith("BAND") or in_spin_block or len(values) <= 4:
+                levels.append((float(values[1]), float(values[2])))
+                if spin_polarized and len(values) >= 5:
+                    levels.append((float(values[3]), float(values[4])))
+            elif len(values) >= 5:
+                levels.append((float(values[1]), float(values[2])))
+                levels.append((float(values[3]), float(values[4])))
+        except ValueError:
+            continue
+    return levels
+
+
+def read_band_edges(job: str | Path) -> BandEdges:
+    """Read the VBM and CBM from an ABACUS SCF output.
+
+    Both the LTS ``istate.info`` spelling and the develop ``eig_occ.txt`` /
+    ``eig.txt`` spellings are accepted. The latter may carry a ``g<step>``
+    token when ``out_app_flag`` is two; the latest step is selected.
+
+    Args:
+        job: ABACUS calculation directory holding ``INPUT`` and ``OUT.*``.
+
+    Returns:
+        The occupied maximum, optional empty minimum, and optional gap.
+
+    Raises:
+        FileNotFoundError: If no eigenvalue/occupation table exists.
+        ValueError: If the table contains no occupied states or no clean gap.
+    """
+    job_path = Path(job)
+    inputs = ReadInput(str(job_path / "INPUT"))
+    candidates: list[Path] = []
+    outdir = output_directory(job_path, inputs)
+    search_dirs = [outdir]
+    if job_path != outdir:
+        search_dirs.append(job_path)
+    for directory in search_dirs:
+        if not directory.is_dir():
+            continue
+        for name in ("eig_occ.txt", "eig.txt", "istate.info"):
+            candidate = directory / name
+            if candidate.is_file() and candidate not in candidates:
+                candidates.append(candidate)
+        stepped = []
+        for path in directory.glob("eig_occg*.txt"):
+            match = re.fullmatch(r"eig_occg(\d+)\.txt", path.name)
+            if match:
+                stepped.append((int(match.group(1)), path))
+        if stepped:
+            candidates.append(max(stepped, key=lambda item: item[0])[1])
+    if not candidates:
+        raise FileNotFoundError(
+            "could not find an ABACUS band-edge table in "
+            f"{outdir}; expected eig_occ.txt, eig_occg<step>.txt, eig.txt "
+            "or istate.info"
+        )
+
+    for source in candidates:
+        levels = _read_band_levels(source)
+        if not levels:
+            continue
+        maximum_occupation = max(occupation for _energy, occupation in levels)
+        if maximum_occupation <= 0.0:
+            raise ValueError(f"all band occupations are zero in {source}")
+        threshold = max(1e-8, 1e-4 * maximum_occupation)
+        occupied = [energy for energy, occupation in levels if occupation > threshold]
+        empty = [energy for energy, occupation in levels if occupation <= threshold]
+        if not occupied:
+            raise ValueError(f"no occupied band states were found in {source}")
+        vbm = max(occupied)
+        cbm = min(empty) if empty else None
+        if cbm is not None and cbm < vbm:
+            raise ValueError(
+                f"the occupied and empty states overlap in {source}; pass "
+                "--vbm explicitly rather than relying on the smeared occupations"
+            )
+        gap = None if cbm is None else cbm - vbm
+        return BandEdges(vbm_ev=float(vbm), cbm_ev=cbm, band_gap_ev=gap, source=source)
+    raise ValueError(f"no band levels could be parsed from the ABACUS output in {outdir}")
+
+
 def vacancy_formation_energy(
     defect_energy: float,
     original_energy: float,
-    supercell_factor: int,
-    reference_atom_energy: float,
+    supercell_factor: int = 1,
+    reference_atom_energy: float = 0.0,
+    *,
+    charge: float = 0.0,
+    vbm_ev: Optional[float] = None,
+    fermi_level_ev: float = 0.0,
+    finite_size_correction_ev: float = 0.0,
 ) -> float:
-    """Vacancy formation energy in eV.
+    """Return a neutral or charged vacancy formation energy in eV.
 
-    ``E_f = (E_defect + mu_removed) - E_original * supercell_factor`` where
-    ``mu_removed`` is the reference energy per atom of the removed element and
-    ``supercell_factor`` is the number of primitive cells in the supercell.
+    ``defect_energy`` and ``original_energy`` are both total energies of the
+    same supercell. The charged-state term follows
+    ``q * (E_VBM + E_F) + E_corr``, where the Fermi level is relative to the
+    VBM and the eFNV alignment is already contained in ``E_corr``.
     """
-    return (defect_energy + reference_atom_energy) - original_energy * supercell_factor
+    if int(supercell_factor) != supercell_factor or supercell_factor < 1:
+        raise ValueError("supercell_factor must be a positive integer")
+    values = np.asarray(
+        [
+            defect_energy,
+            original_energy,
+            reference_atom_energy,
+            charge,
+            fermi_level_ev,
+            finite_size_correction_ev,
+        ],
+        dtype=float,
+    )
+    if not np.all(np.isfinite(values)):
+        raise ValueError("formation-energy inputs must be finite")
+    if charge != 0.0 and vbm_ev is None:
+        raise ValueError("a charged vacancy formation energy needs the absolute VBM")
+    fermi_term = 0.0
+    if charge != 0.0:
+        if vbm_ev is None or not np.isfinite(vbm_ev):
+            raise ValueError("vbm_ev must be finite for a charged vacancy")
+        fermi_term = float(charge) * (float(vbm_ev) + float(fermi_level_ev))
+    return (
+        float(defect_energy)
+        + float(reference_atom_energy)
+        - float(original_energy)
+        + fermi_term
+        + float(finite_size_correction_ev)
+    )
