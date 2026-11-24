@@ -158,7 +158,9 @@ are kept. With `--charge`, task names end in `_q<q>` (for example
 
 The final SCF jobs request `out_pot 2` and `out_app_flag 0` by default; the
 former is required by eFNV and the latter ensures each cube contains one frame.
-After the relaxation and final-SCF jobs have run, postprocessing computes
+After the relaxation and final-SCF jobs have run, postprocessing uses
+`E_KS(sigma->0)` rather than the smeared free energy, matching the VASP `E0`
+convention used for defect formation energies, and computes
 
 ```text
 E_f(q) = E_defect(q) + mu_removed - E_pristine + q (E_VBM + E_F) + E_corr
@@ -182,9 +184,14 @@ Wigner-Seitz region. The implementation follows the anisotropic Ewald
 formulation of `pydefect`/`doped`; it is intended for norm-conserving
 pseudopotentials with PW or NAO bases, as in ordinary ABACUS defect work.
 
-The site potential is a spherical average around each atom because a cube does
-not carry the core-potential values printed directly by some other codes. Check
-convergence of this choice with `--site-radius` and `--site-inner-radius`.
+The site potential is a spherical shell average around each atom because a
+cube does not carry the core-potential values printed directly by some other
+codes. ABACUS stores this field with the electron-potential-energy sign used by
+eFNV, which is read without the extra sign flip applied by the general
+`Potential.from_cube` surface helper. By default the outer radius follows the
+nearest-neighbour distance and the inner radius is 55 percent of it, excluding
+the pseudopotential core. Check convergence of this choice with
+`--site-radius` and `--site-inner-radius`.
 `--defect-region-radius` overrides the default sampling radius, and
 `--excluded-indices` removes one-based defect-cube atoms from the sampling
 region, which is useful for layered materials where the charge stays in one

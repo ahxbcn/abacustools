@@ -19,12 +19,14 @@ from abacustools.data.efnv import (
     dielectric_tensor,
     dielectric_tensor_from_results,
     efnv_correction_energy,
+    read_abacus_efnv_potential,
 )
 from abacustools.data.grid import Potential
 from abacustools.data.grid_files import GridFileError, grid_files, output_directory
 from abacustools.data.vacancy import (
     build_elemental_crystal,
     read_band_edges,
+    read_sigma0_energy,
     set_atom_empty,
     vacancy_formation_energy,
 )
@@ -294,8 +296,9 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--site-inner-radius",
         type=float,
-        default=0.0,
-        help="Inner radius in Angstrom for each site-potential shell, default: 0.",
+        default=None,
+        help="Inner radius in Angstrom for each site-potential shell. The default "
+        "is 55 percent of the adaptive outer radius.",
     )
     parser.add_argument(
         "--ewald-accuracy",
@@ -495,7 +498,10 @@ def prepare(args: argparse.Namespace) -> int:
 
 
 def _read_energy(job: Path, version: str) -> float:
-    """Read one total energy in eV from an ABACUS job."""
+    """Read one zero-width Kohn-Sham energy in eV from an ABACUS job."""
+    sigma0 = read_sigma0_energy(job)
+    if sigma0 is not None:
+        return sigma0
     from abacustools.data.abacus_result import get_result_from_job
 
     result = get_result_from_job(str(job), param_names=["energy"], version=version)
@@ -550,7 +556,7 @@ def _read_potential(task: Path) -> tuple[Potential, Path]:
     """Read an ABACUS electrostatic-potential cube."""
     path = _potential_file(task)
     try:
-        return Potential.from_cube(str(path)), path
+        return read_abacus_efnv_potential(path), path
     except (OSError, ValueError, IndexError) as error:
         raise ValueError(
             f"could not read the electrostatic-potential cube {path}: {error}. "
@@ -590,7 +596,7 @@ def _efnv_for_task(
     defect_region_radius: float | None,
     excluded_indices: list[int],
     site_radius: float | None,
-    site_inner_radius: float,
+    site_inner_radius: float | None,
     ewald_accuracy: float,
 ) -> tuple[EfnvCorrection, Path, Path]:
     """Compute the eFNV correction from a defect and pristine final SCF."""
@@ -709,7 +715,7 @@ def postprocess(args: argparse.Namespace) -> int:
     if any(index < 0 for index in excluded):
         raise ValueError("--excluded-indices uses one-based positive atom indices")
     ewald_accuracy = float(getattr(args, "ewald_accuracy", 15.0))
-    site_inner_radius = float(getattr(args, "site_inner_radius", 0.0))
+    site_inner_radius = getattr(args, "site_inner_radius", None)
 
     original_energy = _read_energy(job / _ORIGINAL_TASK / "final_scf", args.version)
     cli_output(f"  original supercell energy: {original_energy:.8f} eV")
@@ -799,6 +805,7 @@ def postprocess(args: argparse.Namespace) -> int:
     report: dict[str, Any] = {
         "workflow": "vacancy",
         "units": {"energy": "eV", "length": "Angstrom"},
+        "energy_convention": "E_KS(sigma->0) when available; final total energy fallback",
         "charge_convention": "positive q removes electrons; ABACUS nelec_delta=-q",
         "formation_energy_equation": (
             "E_f(q)=E_defect(q)+mu_removed-E_pristine+q*(E_VBM+E_F)+E_correction"

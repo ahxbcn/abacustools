@@ -16,6 +16,7 @@ from abacustools.data.grid import Potential
 from abacustools.data.vacancy import (
     build_elemental_crystal,
     read_band_edges,
+    read_sigma0_energy,
     set_atom_empty,
     vacancy_formation_energy,
 )
@@ -248,6 +249,19 @@ def test_read_band_edges_supports_lts_and_develop_tables(tmp_path: Path) -> None
     assert lts_edges.cbm_ev == pytest.approx(2.0)
 
 
+def test_sigma_zero_energy_is_used_when_available(tmp_path: Path) -> None:
+    job = tmp_path / "scf"
+    outdir = job / "OUT.ABACUS"
+    outdir.mkdir(parents=True)
+    (job / "INPUT").write_text("suffix ABACUS\n", encoding="utf-8")
+    (outdir / "running_scf.log").write_text(
+        "  E_KohnSham -10.0 -20.0\n  E_KS(sigma->0) -9.5 -19.25\n",
+        encoding="utf-8",
+    )
+
+    assert read_sigma0_energy(job) == pytest.approx(-19.25)
+
+
 def test_postprocess_computes_neutral_formation_energy(tmp_path: Path) -> None:
     job = _base_job(tmp_path)
     prepare(_prepare_args(job))
@@ -373,6 +387,7 @@ def test_efnv_task_reads_develop_potential_cubes(tmp_path: Path) -> None:
     assert correction.correction_energy_ev == pytest.approx(
         correction.point_charge_energy_ev + correction.alignment_energy_ev
     )
+    assert all(site.actual_potential_difference_ev < 0.0 for site in correction.sites)
     assert defect_file.parent.name == "POT"
     assert bulk_file.parent.name == "POT"
 

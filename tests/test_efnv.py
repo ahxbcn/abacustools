@@ -11,6 +11,7 @@ from abacustools.data.efnv import (
     EWALD_TO_EV,
     _AnisotropicEwald,
     efnv_correction_energy,
+    read_abacus_efnv_potential,
     site_potential_averages,
     wigner_seitz_radius,
 )
@@ -47,19 +48,23 @@ def _convex_potential(
     cell: np.ndarray,
     positions: np.ndarray,
     data: np.ndarray,
+    *,
+    atomic_numbers: np.ndarray | None = None,
 ) -> Potential:
     count = len(positions)
     return Potential(
         data,
         cell,
         positions,
-        np.full(count, 14, dtype=int),
+        np.full(count, 14, dtype=int) if atomic_numbers is None else atomic_numbers,
         np.zeros(count),
         np.zeros(3),
     )
 
 
-def _write_cubes(tmp_path: Path) -> tuple[Potential, Potential, np.ndarray]:
+def _write_cubes(
+    tmp_path: Path, *, explicit_empty: bool = False
+) -> tuple[Potential, Potential, np.ndarray]:
     cell = np.eye(3) * 5.4
     fractions = np.array(
         [
@@ -76,7 +81,15 @@ def _write_cubes(tmp_path: Path) -> tuple[Potential, Potential, np.ndarray]:
     positions = fractions @ cell
     shape = (11, 11, 11)
     bulk = _convex_potential(cell, positions, np.zeros(shape))
-    defect = _convex_potential(cell, positions, np.full(shape, 0.2))
+    defect_types = np.full(8, 14, dtype=int)
+    if explicit_empty:
+        defect_types[-1] = 0
+    defect = _convex_potential(
+        cell,
+        positions,
+        np.full(shape, 0.2),
+        atomic_numbers=defect_types,
+    )
     bulk_path = tmp_path / "bulk.cube"
     defect_path = tmp_path / "defect.cube"
     bulk.save_cube(str(bulk_path))
@@ -95,6 +108,37 @@ def test_site_potential_average_reads_physical_ev(tmp_path: Path) -> None:
 
     assert radius == 0.5
     np.testing.assert_allclose(averages, 0.2, atol=1e-10)
+
+
+def test_efnv_recognizes_the_abacus_empty_species_z_zero(tmp_path: Path) -> None:
+    defect, bulk, vacancy = _write_cubes(tmp_path, explicit_empty=True)
+
+    correction = efnv_correction_energy(
+        defect,
+        bulk,
+        charge=1,
+        dielectric=10.0,
+        vacancy_fractional=vacancy,
+        vacancy_atomic_number=14,
+        defect_region_radius=2.6,
+        site_radius=0.5,
+    )
+
+    assert correction.correction_energy_ev == pytest.approx(
+        correction.point_charge_energy_ev + correction.alignment_energy_ev
+    )
+    assert all(site.atomic_number != 0 for site in correction.sites)
+
+
+def test_abacus_efnv_reader_keeps_electron_potential_sign(tmp_path: Path) -> None:
+    defect, _bulk, _vacancy = _write_cubes(tmp_path)
+    cube = tmp_path / "signed.cube"
+    defect.save_cube(str(cube))
+
+    read = read_abacus_efnv_potential(cube)
+
+    np.testing.assert_allclose(read.data, -0.2, atol=1e-10)
+    np.testing.assert_allclose(Potential.from_cube(str(cube)).data, 0.2, atol=1e-10)
 
 
 def test_efnv_correction_uses_pc_and_alignment_terms(tmp_path: Path) -> None:

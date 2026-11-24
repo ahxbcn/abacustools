@@ -23,7 +23,8 @@ named (see [version-dialects.md](version-dialects.md)).
 Subdirectories are created only when needed: `OUT.<suffix>/STRU/` holds the MD
 restart structures, `OUT.<suffix>/matrix/` the real-space matrices of an MD run
 with `out_app_flag 0`, develop writes the `out_pot 2` electrostatic potential
-under `OUT.<suffix>/POT/`, and develop adds `OUT.<suffix>/WFC/` when
+either at the output root or under `OUT.<suffix>/POT/`, and develop adds
+`OUT.<suffix>/WFC/` when
 `out_wfc_lcao` is on with `out_app_flag 0`.
 
 ## Volumetric (cube) files
@@ -39,7 +40,7 @@ Written by `out_chg`, `out_pot`, `out_tau`/Meta-GGA, `out_elf`, `out_ldos` and
 | initial potential | `out_pot 3` | `SPIN<n>_POT_INI.cube` | `pot_ini.cube`, `pots<n>_ini.cube` |
 | kinetic energy density | Meta-GGA | `SPIN<n>_TAU.cube` | `tau.cube`, `taus<n>.cube` |
 | ELF | `out_elf 1` | `ELF.cube` (nspin 1), `ELF_SPIN<n>.cube` (nspin 2) | `elftot.cube` (nspin 1/4), `elfs<n>.cube` (nspin 2) |
-| electrostatic potential | `out_pot 2` | `ElecStaticPot.cube` | `POT/potes.cube`; documentation also calls it `potes.cube` or `pot_es.cube` |
+| electrostatic potential | `out_pot 2` | `ElecStaticPot.cube` | `potes.cube` or `POT/potes.cube`; documentation also calls it `pot_es.cube` |
 | local DOS | `out_ldos` | not written | `LDOS_<E>eV.cube`, and `LDOS.txt` along a line |
 | band partial charge | `out_band 1` | `BAND<n>_GAMMA_SPIN<n>_CHG.cube`, `BAND<n>_K<m>_SPIN<n>_CHG.cube` | `pchgi<n>s<n>.cube`, `pchgi<n>s<n>k<m>.cube` |
 
@@ -52,8 +53,9 @@ Notes on the two naming schemes:
   LTS cubes are overwritten and carry no step token.
 - The develop input reference text prints `pots1.cube` for `nspin 1` and
   `pot_es.cube` for `out_pot 2`, but the writer emits `pot.cube` and
-  `POT/potes.cube`. Match on both spellings and both locations when globbing.
-  With `out_app_flag 2`, develop writes `POT/potesg<step>.cube`.
+  `potes.cube` (or `POT/potes.cube`, depending on the develop snapshot). Match
+  both names and both locations when globbing. With `out_app_flag 2`, develop
+  writes `potesg<step>.cube` in the same directory.
 
 The charge-density backup is a separate binary file,
 `<suffix>-CHARGE-DENSITY.restart` (default `ABACUS-CHARGE-DENSITY.restart`),

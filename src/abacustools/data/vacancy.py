@@ -190,6 +190,41 @@ def _read_band_levels(path: Path) -> list[tuple[float, float]]:
     return levels
 
 
+_SIGMA0_ENERGY = re.compile(
+    r"E_KS\(sigma->0\)\s+[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?"
+    r"\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?)"
+)
+
+
+def read_sigma0_energy(job: str | Path) -> Optional[float]:
+    """Read the final ABACUS ``E_KS(sigma->0)`` energy in eV.
+
+    Smearing makes the free energy differ from the zero-width Kohn-Sham
+    energy. Defect formation energies use the latter to match the VASP
+    ``E0`` convention. ``None`` is returned for older or partial logs that do
+    not contain the marker, allowing callers to fall back to the final total
+    energy.
+    """
+    job_path = Path(job)
+    inputs = ReadInput(str(job_path / "INPUT"))
+    outdir = output_directory(job_path, inputs)
+    log_dirs = [outdir]
+    if job_path != outdir:
+        log_dirs.append(job_path)
+    logs: list[Path] = []
+    for directory in log_dirs:
+        if directory.is_dir():
+            logs.extend(directory.glob("running_*.log"))
+    if not logs:
+        return None
+    preferred = [path for path in logs if "running_scf.log" in path.name]
+    for path in preferred or sorted(logs):
+        matches = list(_SIGMA0_ENERGY.finditer(path.read_text(encoding="utf-8", errors="ignore")))
+        if matches:
+            return float(matches[-1].group(1).replace("D", "E").replace("d", "e"))
+    return None
+
+
 def read_band_edges(job: str | Path) -> BandEdges:
     """Read the VBM and CBM from an ABACUS SCF output.
 

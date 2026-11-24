@@ -66,6 +66,30 @@ def _dielectric_array(value: Any) -> np.ndarray:
     return tensor
 
 
+def read_abacus_efnv_potential(path: str | Path) -> Potential:
+    """Read an ABACUS electrostatic-potential cube in the eFNV convention.
+
+    ``Potential.from_cube`` deliberately changes the sign to expose the
+    positive electrostatic potential used by surface workflows. The eFNV
+    energy expression uses electron potential energy, matching the convention
+    of VASP ``LOCPOT`` and the core potentials consumed by ``doped``. ABACUS's
+    ``out_pot 2`` field is therefore converted from Ry to eV without the extra
+    sign change.
+    """
+    from abacustools.core.constant import BOHR_TO_ANG, RY_TO_EV
+    from abacustools.data.grid import Grid
+
+    cube = Grid.from_cube(str(path), RY_TO_EV, BOHR_TO_ANG)
+    return Potential(
+        cube.data,
+        cube.cell,
+        cube.atom_positions,
+        cube.atom_types,
+        cube.atom_charges,
+        cube.origin,
+    )
+
+
 def dielectric_tensor(value: Any) -> np.ndarray:
     """Normalize a scalar, diagonal or matrix dielectric value to 3x3."""
     return _dielectric_array(value)
@@ -145,7 +169,7 @@ def suggested_site_radius(potential: Potential) -> float:
         raise ValueError("potential data must be a three-dimensional array")
     grid_steps = np.array([np.linalg.norm(lattice[axis]) / data.shape[axis] for axis in range(3)])
     nearest = _minimum_interatomic_distance(potential)
-    return float(min(max(0.20 * nearest, 0.75 * np.linalg.norm(grid_steps)), 0.45 * nearest))
+    return float(min(max(0.49 * nearest, 1.5 * np.linalg.norm(grid_steps)), 0.49 * nearest))
 
 
 def _grid_indices_near(
@@ -494,7 +518,7 @@ def efnv_correction_energy(
     defect_region_radius: float | None = None,
     excluded_indices: Sequence[int] = (),
     site_radius: float | None = None,
-    site_inner_radius: float = 0.0,
+    site_inner_radius: float | None = None,
     ewald_accuracy: float = EWALD_ACCURACY,
 ) -> EfnvCorrection:
     """Evaluate the anisotropic extended FNV correction.
@@ -514,6 +538,9 @@ def efnv_correction_energy(
             potential sampling.
         site_radius: Outer radius of the spherical site-potential average.
         site_inner_radius: Inner radius of the spherical site-potential average.
+            By default it is 55 percent of the adaptive outer radius, which
+            excludes the pseudopotential core and gives a stable interstitial
+            shell average.
         ewald_accuracy: Accuracy parameter of the Ewald sums.
 
     Returns:
@@ -542,9 +569,18 @@ def efnv_correction_energy(
     if vacancy_fraction.shape != (3,):
         raise ValueError("vacancy_fractional must hold three values")
 
+    original_atom_count = len(defect_types)
+    zero_type_indices = np.flatnonzero(defect_types == 0)
     vacancy_candidates = np.flatnonzero(defect_types == int(vacancy_atomic_number))
-    if len(defect_types) == len(bulk_types) - 1:
-        empty_index = None
+    if zero_type_indices.size:
+        if zero_type_indices.size != 1:
+            raise ValueError("the defect potential contains more than one empty-species atom (Z=0)")
+        keep = defect_types != 0
+        defect_types = defect_types[keep]
+        defect_fractions = defect_fractions[keep]
+        original_indices = np.flatnonzero(keep)
+    elif len(defect_types) == len(bulk_types) - 1:
+        original_indices = np.arange(len(defect_types))
     elif len(defect_types) == len(bulk_types):
         if not len(vacancy_candidates):
             raise ValueError(
@@ -556,23 +592,23 @@ def efnv_correction_energy(
             defect_fractions[vacancy_candidates],
         )[0]
         empty_index = int(vacancy_candidates[int(np.argmin(vacancy_distances))])
+        keep = np.arange(len(defect_types)) != empty_index
+        defect_types = defect_types[keep]
+        defect_fractions = defect_fractions[keep]
+        original_indices = np.flatnonzero(keep)
     else:
         raise ValueError(
             "the potential cubes must describe one vacancy: expected the defect "
             f"to have one fewer atom than the pristine cube, got "
             f"{len(defect_types)} and {len(bulk_types)} atoms"
         )
-
-    if empty_index is not None:
-        keep = np.arange(len(defect_types)) != empty_index
-        defect_types = defect_types[keep]
-        defect_fractions = defect_fractions[keep]
-        original_indices = np.flatnonzero(keep)
-    else:
-        original_indices = np.arange(len(defect_types))
+    if len(defect_types) != len(bulk_types) - 1:
+        raise ValueError(
+            "the potential cubes must describe one vacancy after removing the "
+            f"empty species: got {len(defect_types)} and {len(bulk_types)} atoms"
+        )
 
     excluded = {int(index) for index in excluded_indices}
-    original_atom_count = len(defect_potential.atom_types)
     if any(index < 0 or index >= original_atom_count for index in excluded):
         raise ValueError("excluded_indices contains an index outside the defect cube")
 
@@ -587,15 +623,18 @@ def efnv_correction_energy(
         used_site_radius = suggested_site_radius(bulk_potential)
     else:
         used_site_radius = float(site_radius)
+    used_inner_radius = (
+        0.55 * used_site_radius if site_inner_radius is None else float(site_inner_radius)
+    )
     defect_averages, _ = site_potential_averages(
         defect_potential,
         radius=used_site_radius,
-        inner_radius=site_inner_radius,
+        inner_radius=used_inner_radius,
     )
     bulk_averages, _ = site_potential_averages(
         bulk_potential,
         radius=used_site_radius,
-        inner_radius=site_inner_radius,
+        inner_radius=used_inner_radius,
     )
 
     distances = _periodic_distance_matrix(
@@ -704,7 +743,7 @@ def efnv_correction_energy(
         standard_error_ev=standard_error,
         defect_region_radius_angstrom=float(used_region_radius),
         site_radius_angstrom=float(used_site_radius),
-        site_inner_radius_angstrom=float(site_inner_radius),
+        site_inner_radius_angstrom=float(used_inner_radius),
         ewald_accuracy=float(ewald_accuracy),
         sites=tuple(sites),
     )

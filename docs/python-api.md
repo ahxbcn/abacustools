@@ -27,12 +27,19 @@ first used; `dir(abacustools)` lists the whole set.
 ## Extended FNV defect correction
 
 The vacancy workflow uses the same correction API that scripts can call
-directly. Potentials are `Potential` objects in eV and Angstrom, charges are in
-elementary charges, and positive `charge` means electrons were removed:
+directly. Potentials are `Potential` objects in eV and Angstrom, using the electron
+potential-energy sign convention shared by VASP `LOCPOT` and DOPED. For ABACUS
+cubes use `read_abacus_efnv_potential`, which avoids the sign flip of the
+general surface-potential reader. Charges are in elementary charges, and
+positive `charge` means electrons were removed:
 
 ```python
-from abacustools.data.efnv import efnv_correction_energy
+from abacustools.data.efnv import (
+    efnv_correction_energy,
+    read_abacus_efnv_potential,
+)
 
+defect_potential = read_abacus_efnv_potential("OUT.ABACUS/potes.cube")
 correction = efnv_correction_energy(
     defect_potential,
     bulk_potential,
@@ -41,7 +48,8 @@ correction = efnv_correction_energy(
     vacancy_fractional=[0.0, 0.0, 0.0],
     vacancy_atomic_number=14,
     defect_region_radius=5.0,
-    site_radius=0.5,
+    site_radius=1.4,
+    site_inner_radius=0.8,
 )
 print(correction.correction_energy_ev)
 ```
