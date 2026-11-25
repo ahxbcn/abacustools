@@ -9,6 +9,10 @@ is plain Markdown and is versioned with the source code.
 - [Python API](python-api.md)
 - [Version profiles](reference/version-profiles.md)
 
+## Validation reports
+
+- [NaCl charged-vacancy eFNV validation](reference/nacl-vacancy-efnv-validation.md)
+
 ## Command reference
 
 - [File commands](commands/file.md): `input`, `stru`, `interface`, `editstru`, `struinfo`, `kpt`, `traj`
