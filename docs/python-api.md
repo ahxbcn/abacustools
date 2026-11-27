@@ -18,10 +18,47 @@ inputs = ReadInput("INPUT")
 The exported set covers the file-handling types: the structures
 (`AbacusSTRU`, `AbacusATOM`, `AbacusAtomType`, `StructureConversionWarning`),
 the cell helper `Unitcell`, `INPUT` (`ReadInput`, `WriteInput`), the
-pseudopotential and orbital readers (`UPF`, `AbacusNAO`) and the Molden types
-(`MoldenShell`, `MoldenAtom`, `MoldenOrbital`). The names resolve lazily, so
-`import abacustools` stays cheap and a defining module is loaded only when its
-name is first used; `dir(abacustools)` lists the whole set.
+pseudopotential and orbital readers (`UPF`, `AbacusNAO`), the Molden types
+(`MoldenShell`, `MoldenAtom`, `MoldenOrbital`), and the band-edge and eFNV result records
+(`BandEdges`, `EfnvCorrection`, `EfnvSite`). The names resolve lazily, so `import
+abacustools` stays cheap and a defining module is loaded only when its name is
+first used; `dir(abacustools)` lists the whole set.
+
+## Extended FNV defect correction
+
+The vacancy workflow uses the same correction API that scripts can call
+directly. Potentials are `Potential` objects in eV and Angstrom, using the electron
+potential-energy sign convention shared by VASP `LOCPOT` and DOPED. For ABACUS
+cubes use `read_abacus_efnv_potential`, which avoids the sign flip of the
+general surface-potential reader. Charges are in elementary charges, and
+positive `charge` means electrons were removed:
+
+```python
+from abacustools.data.efnv import (
+    efnv_correction_energy,
+    read_abacus_efnv_potential,
+)
+
+defect_potential = read_abacus_efnv_potential("OUT.ABACUS/potes.cube")
+correction = efnv_correction_energy(
+    defect_potential,
+    bulk_potential,
+    charge=1,
+    dielectric=dielectric_tensor,
+    vacancy_fractional=[0.0, 0.0, 0.0],
+    vacancy_atomic_number=14,
+    defect_region_radius=5.0,
+    site_radius=1.4,
+    site_inner_radius=0.8,
+)
+print(correction.correction_energy_ev)
+```
+
+`EfnvCorrection.as_dict()` stores the point-charge and alignment terms, the
+sampling radius, atomic-site potential differences, and the standard error for
+the workflow JSON report. See `workflow vacancy` in
+[commands/workflows.md](commands/workflows.md) for the full CLI and convergence
+guidance.
 
 ## ABACUS ASE interface
 

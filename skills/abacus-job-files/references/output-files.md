@@ -22,7 +22,9 @@ named (see [version-dialects.md](version-dialects.md)).
 
 Subdirectories are created only when needed: `OUT.<suffix>/STRU/` holds the MD
 restart structures, `OUT.<suffix>/matrix/` the real-space matrices of an MD run
-with `out_app_flag 0`, and develop adds `OUT.<suffix>/WFC/` when
+with `out_app_flag 0`, develop writes the `out_pot 2` electrostatic potential
+either at the output root or under `OUT.<suffix>/POT/`, and develop adds
+`OUT.<suffix>/WFC/` when
 `out_wfc_lcao` is on with `out_app_flag 0`.
 
 ## Volumetric (cube) files
@@ -38,7 +40,7 @@ Written by `out_chg`, `out_pot`, `out_tau`/Meta-GGA, `out_elf`, `out_ldos` and
 | initial potential | `out_pot 3` | `SPIN<n>_POT_INI.cube` | `pot_ini.cube`, `pots<n>_ini.cube` |
 | kinetic energy density | Meta-GGA | `SPIN<n>_TAU.cube` | `tau.cube`, `taus<n>.cube` |
 | ELF | `out_elf 1` | `ELF.cube` (nspin 1), `ELF_SPIN<n>.cube` (nspin 2) | `elftot.cube` (nspin 1/4), `elfs<n>.cube` (nspin 2) |
-| electrostatic potential | `out_pot 2` | `ElecStaticPot.cube` | `potes.cube` |
+| electrostatic potential | `out_pot 2` | `ElecStaticPot.cube` | `potes.cube` or `POT/potes.cube`; documentation also calls it `pot_es.cube` |
 | local DOS | `out_ldos` | not written | `LDOS_<E>eV.cube`, and `LDOS.txt` along a line |
 | band partial charge | `out_band 1` | `BAND<n>_GAMMA_SPIN<n>_CHG.cube`, `BAND<n>_K<m>_SPIN<n>_CHG.cube` | `pchgi<n>s<n>.cube`, `pchgi<n>s<n>k<m>.cube` |
 
@@ -51,7 +53,9 @@ Notes on the two naming schemes:
   LTS cubes are overwritten and carry no step token.
 - The develop input reference text prints `pots1.cube` for `nspin 1` and
   `pot_es.cube` for `out_pot 2`, but the writer emits `pot.cube` and
-  `potes.cube`. Match on both spellings when globbing.
+  `potes.cube` (or `POT/potes.cube`, depending on the develop snapshot). Match
+  both names and both locations when globbing. With `out_app_flag 2`, develop
+  writes `potesg<step>.cube` in the same directory.
 
 The charge-density backup is a separate binary file,
 `<suffix>-CHARGE-DENSITY.restart` (default `ABACUS-CHARGE-DENSITY.restart`),
@@ -63,6 +67,9 @@ lattice constant of the run.
 
 | file | trigger | content |
 | --- | --- | --- |
+| `istate.info` | LTS SCF/relax output | band energies in eV and occupations, one block per k point |
+| `eig_occ.txt` | develop SCF/relax output | band energies in eV and occupations, one block per spin and k point; `eig_occg<step>.txt` is used by `out_app_flag 2` |
+| `eig.txt` | develop compatibility/documentation spelling | same eigenvalue/occupation table read by older tools; the current writer emits `eig_occ.txt` |
 | `BANDS_<n>.dat` | NSCF with `out_band 1` | band energies along the line-mode path, in eV; `n` is the spin channel |
 | `PBANDS_<n>` | `out_proj_band 1` | projected (fat) band weights, XML |
 | `DOS<n>_smearing.dat` | `out_dos 1` | total DOS per spin channel; develop renames the files to `doss<n>[g<step>]_nao.txt` (LCAO), `doss<n>.txt` (PW, `nspin 2`) or `dos.txt` (PW, `nspin 1`), with columns energy, dos, dos_int, dos_smear, dos_smear_int |

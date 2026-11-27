@@ -17,6 +17,10 @@ from abacustools.version import __version__
 #: Public name -> module that defines it.  Kept in one place so ``__all__`` and
 #: the lazy resolver never drift apart.
 _LAZY_EXPORTS: dict[str, str] = {
+    # Defect finite-size corrections
+    "BandEdges": "abacustools.data.vacancy",
+    "EfnvCorrection": "abacustools.data.efnv",
+    "EfnvSite": "abacustools.data.efnv",
     # Structures
     "AbacusSTRU": "abacustools.io.stru",
     "AbacusATOM": "abacustools.io.stru",
