@@ -695,6 +695,31 @@ def _space_group_number(structure: AbacusSTRU, symprec: float) -> int:
     return 0 if dataset is None else int(dataset.number)
 
 
+def test_find_primitive_converts_spglib_fractional_coordinates_to_cartesian():
+    """The primitive cell keeps the R-3c symmetry of a corundum structure."""
+    from pymatgen.core import Lattice, Structure
+
+    from abacustools.data.structure import find_primitive
+
+    conventional = AbacusSTRU.from_pymatgen(
+        Structure.from_spacegroup(
+            "R-3c",
+            Lattice.hexagonal(5.09190205, 13.77429765),
+            ["Fe", "O"],
+            [[0.0, 0.0, 0.14517717], [0.0, 0.3054009, 0.75]],
+        )
+    )
+
+    primitive = find_primitive(conventional)
+
+    assert conventional.natoms == 30
+    assert primitive.natoms == 10
+    assert _space_group_number(primitive, symprec=1e-6) == 167
+    assert abs(np.linalg.det(np.asarray(primitive.cell))) == pytest.approx(
+        abs(np.linalg.det(np.asarray(conventional.cell))) / 3
+    )
+
+
 def test_symmetrize_removes_small_errors_and_keeps_the_atoms(tmp_path):
     """Noise below symprec is averaged away and the symmetry becomes exact."""
     noisy = _rutile(noise=1e-4)

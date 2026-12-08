@@ -83,9 +83,10 @@ def _spglib_to_stru(
         atom.element = symbol
         atoms.append(atom)
 
-    # Set fractional coordinates from spglib output
-    positions_list = positions.tolist()
-    for atom, pos in zip(atoms, positions_list):
+    # AbacusATOM stores Cartesian coordinates, while spglib reports fractional
+    # coordinates relative to the returned lattice.
+    cartesian_positions = np.asarray(positions, dtype=float) @ np.asarray(cell, dtype=float)
+    for atom, pos in zip(atoms, cartesian_positions.tolist()):
         atom.coord = tuple(pos)
 
     metadata = copy.deepcopy(structure.metadata)
