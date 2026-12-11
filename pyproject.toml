@@ -67,7 +67,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 abacustools = [
-    "io/input-params.json",
+    "io/input-params-lts-3.10.1.json",
+    "io/input-params-develop.json",
     "core/default_config.yaml",
     "integrations/databases/optimade_providers.json",
     "integrations/databases/c2db_keys.json",

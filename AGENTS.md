@@ -57,8 +57,9 @@ src/abacustools/
     file/ job/ database/ mp/ postprocess/ workflow/
   data/              # parsing/analysis of ABACUS outputs -> arrays/dataclasses
   io/                # read/write file formats (STRU, INPUT, KPT, pseudo,
-                     # NAO, Molden, xyz); io/input-params.json is the packaged
-                     # ABACUS parameter registry behind ReadInput
+                     # NAO, Molden, xyz); io/input-params-<version>.json are
+                     # the packaged ABACUS parameter registries selected by
+                     # abacus.input_version behind WriteInput/check_input
   core/              # config (default_config.yaml merged with the user's
                      # ~/.abacustools/config.yaml at import), constants, job
                      # and submission handling

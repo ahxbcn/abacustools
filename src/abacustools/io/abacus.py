@@ -1,11 +1,11 @@
 from __future__ import annotations
-from functools import lru_cache
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import os
 import re
 import sys
 
 from abacustools.io.atomic import atomic_write_text
+from abacustools.io.input_registry import load_input_registry
 
 def ReadInput(INPUTf: str = None, input_lines: str = None) -> Dict[str, Any]:
     """
@@ -73,7 +73,8 @@ def ReadInput(INPUTf: str = None, input_lines: str = None) -> Dict[str, Any]:
 
 def WriteInput(input_context: Dict[str, any],
                INPUTf: str = "INPUT",
-               categorized: bool = True):
+               categorized: bool = True,
+               version: Optional[str] = None):
     """Write the input parameters to the INPUT file.
     
     Args:
@@ -83,6 +84,9 @@ def WriteInput(input_context: Dict[str, any],
             When True (default), parameters are grouped by category with comments
             for better readability. When False, parameters are written in
             dictionary order without category grouping.
+        version (str): ABACUS version whose parameter categories are used.
+            ``None`` follows ``abacus.input_version``; ``auto`` merges every
+            packaged version so both LTS and develop keywords stay categorized.
             
     Returns:
         None: the function will write the input parameters to the INPUT file.
@@ -91,30 +95,18 @@ def WriteInput(input_context: Dict[str, any],
     If the value is a list or tuple, it will be joined with spaces.
     """
 
-    INPUT_CATEGORIES = {}
-    
+    registry = None
+
     if categorized:
-        import json
         import warnings
-        
+
         try:
-            from importlib.resources import files
-            json_path = files('abacustools.io') / 'input-params.json'
-            if json_path.is_file():
-                data = json.loads(json_path.read_text())
-                for item in data:
-                    name = item.get('name', '')
-                    category = item.get('category', 'Other')
-                    if name and category:
-                        names = [n.strip() for n in name.split(',')]
-                        if category not in INPUT_CATEGORIES:
-                            INPUT_CATEGORIES[category] = []
-                        INPUT_CATEGORIES[category].extend(names)
-        except Exception as e:
-            warnings.warn(f"Failed to load input categories from package data: {e}. "
-                           f"Parameters will not be categorized.")
-        
-        if not INPUT_CATEGORIES:
+            registry = load_input_registry(version)
+        except (OSError, ValueError) as error:
+            warnings.warn(f"Failed to load input categories from package data: {error}. "
+                          f"Parameters will not be categorized.")
+
+        if registry is None:
             categorized = False
 
     def _format_param(key: str, value: any, key_width: int) -> str:
@@ -130,8 +122,8 @@ def WriteInput(input_context: Dict[str, any],
     if categorized:
         used_keys = set()
         
-        for category, keys in INPUT_CATEGORIES.items():
-            category_params = [k for k in keys if k in input_context]
+        for category in registry.categories:
+            category_params = [k for k in registry.keywords_in(category) if k in input_context]
             used_keys.update(category_params)
             
             if category_params:
@@ -221,27 +213,22 @@ def IsEnabled(param) -> bool:
         return False
 
 
-@lru_cache(maxsize=1)
-def KnownInputKeywords() -> frozenset:
-    """Return the INPUT keywords of the packaged ABACUS parameter list.
+def KnownInputKeywords(version: Optional[str] = None) -> frozenset:
+    """Return the INPUT keywords of one ABACUS parameter registry.
 
-    The list is read from ``input-params.json``.  Parameters that accept several
-    names are split, so ``nx, ny, nz`` contributes three keywords.
+    Args:
+        version: ABACUS version name or alias, ``None`` for
+            ``abacus.input_version``, or ``auto`` for the union of every
+            packaged version.
 
     Returns:
-        frozenset: Lowercase keyword names; empty when the list cannot be read.
+        frozenset: Lowercase keyword names; empty when the registry cannot be
+        read.
     """
-    import json
-    from importlib.resources import files
-
     try:
-        values = json.loads((files("abacustools.io") / "input-params.json").read_text())
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return load_input_registry(version).known_keywords()
+    except (FileNotFoundError, OSError, ValueError):
         return frozenset()
-    known = set()
-    for item in values:
-        known.update(name.strip().lower() for name in str(item.get("name", "")).split(","))
-    return frozenset(name for name in known if name)
 
 
 def ReadKpt(kptpath):

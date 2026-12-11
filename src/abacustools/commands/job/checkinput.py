@@ -61,13 +61,26 @@ def register_parser(subparsers) -> None:
     )
     parser.add_argument("job", type=_job_directory, metavar="JOB")
     parser.add_argument("--strict", action="store_true", help="Treat unknown INPUT keywords as errors.")
+    parser.add_argument(
+        "-v",
+        "--version",
+        default=None,
+        help=(
+            "ABACUS version whose INPUT keyword registry is used; defaults to "
+            "abacus.input_version."
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="Print the report as JSON.")
     parser.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace) -> int:
     """Check only input files, without reading ABACUS output files."""
-    report = check_input(args.job, strict=args.strict)
+    report = check_input(
+        args.job,
+        strict=args.strict,
+        version=getattr(args, "version", None),
+    )
     if args.json:
         cli_output(json.dumps(as_json(report), indent=2, sort_keys=True))
         return 0 if report.valid else 1

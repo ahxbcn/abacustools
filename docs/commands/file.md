@@ -11,9 +11,15 @@ The `file` family converts, inspects, and edits ABACUS file formats.
 writing the file back; without `--set` it round-trips the parsed input. The
 command modifies the file in place.
 
+`--version` selects the ABACUS parameter registry used to group the keywords on
+write, so a develop-only keyword lands in its develop category instead of the
+trailing "Other Parameters" block. The default comes from `abacus.input_version`;
+`auto` accepts both LTS 3.10.1 and develop keywords.
+
 ```text
 abacustools file input INPUT
 abacustools file input INPUT --set ecutwfc 80
+abacustools file input INPUT --set cell_replica 2 2 2 --version develop
 abacustools file input --help
 ```
 
