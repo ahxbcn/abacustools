@@ -145,17 +145,22 @@ def _expand_task_names(job: Path, workflow: str) -> list[str]:
     if not isinstance(tasks, list) or not tasks:
         raise RuntimeError(f"workflow manifest has no tasks: {job}")
 
-    if workflow != "gruneisen":
+    if workflow not in {"gruneisen", "qha"}:
         return [str(task) for task in tasks]
 
     expanded: list[str] = []
     for volume in tasks:
-        volume_job = job / str(volume)
+        volume_name = str(volume)
+        volume_job = job / volume_name
         nested = read_manifest(volume_job, "phonon", required_tasks=[])
         nested_tasks = nested.get("tasks")
         if not isinstance(nested_tasks, list) or not nested_tasks:
-            raise RuntimeError(f"gruneisen volume has no phonon tasks: {volume_job}")
-        expanded.extend(f"{volume}/{task}" for task in nested_tasks)
+            raise RuntimeError(
+                f"{workflow} volume has no phonon tasks: {volume_job}"
+            )
+        if workflow == "qha":
+            expanded.append(volume_name)
+        expanded.extend(f"{volume_name}/{task}" for task in nested_tasks)
     return expanded
 
 

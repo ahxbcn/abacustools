@@ -8,7 +8,8 @@ postprocess stage reads that manifest instead of inferring the setup from file
 or directory order. The available workflows are `band`, `bsse`, `bec`,
 `chgdiff`, `dftu`, `dielectric`, `ecutwfc`, `energy-strain`, `eos`,
 `exchange`/`magj`, `elastic`, `fdforce`, `fdstress`, `gruneisen`,
-`kspacing`, `maghessian`, `phonon`, `piezoelectric`, `thermal-conductivity`/`kappa`,
+`kspacing`, `maghessian`, `phonon`, `piezoelectric`, `qha`,
+`thermal-conductivity`/`kappa`,
 `vacancy`, `vibration`, and `workfunc`.
 
 ## Local execution: native, FileIO and socket backends
@@ -33,9 +34,10 @@ abacustools workflow run -j JOB --backend auto
   directory, and any stale `result.json` is removed first.
 
 The socket backend currently targets the force workflows `vibration`,
-`fdforce`, `phonon`, `thermal-conductivity` and `gruneisen`; for `gruneisen`
-the phonon tasks of each volume form their own session. `workflow run` accepts
-only those five workflows; the remaining workflows keep the existing
+`fdforce`, `phonon`, `thermal-conductivity`, `gruneisen` and `qha`; for
+`gruneisen` and `qha` the phonon tasks of each volume form their own session.
+For `qha` the static SCF task in each volume root is run as well. `workflow run`
+accepts only those workflows; the remaining workflows keep the existing
 prepare/postprocess flow and are submitted with the generated scripts. Within
 the supported workflows, a task that changes the cell, composition, magnetic
 moments or electronic-structure settings starts a new session rather than
@@ -479,6 +481,55 @@ at all; modes whose parameter comes out as a non-finite number are left out of
 the averages and counted in the report. The non-analytical correction is not
 applied, since its parameters would have to be computed for every volume as
 well, and it only affects the longitudinal optical mode at Gamma.
+
+## workflow qha
+
+Thermal expansion is calculated with Phonopy's quasi-harmonic approximation
+(QHA). The prepare stage writes one static SCF calculation and one ordinary
+phonon workflow at every point of an isotropic relative-volume grid. The
+default grid is 0.94, 0.96, ..., 1.06, and all volumes share the same
+supercell and finite-displacement step:
+
+```text
+abacustools workflow qha prepare -j JOB
+abacustools workflow qha postprocess -j JOB --temperature 300
+```
+
+Use `--start`, `--end` and `--step` to change the relative-volume grid; at
+least five volume points are required. `--supercell` and
+`--displacement-stepsize` have the same meaning as in `workflow phonon`. The
+automatic supercell is chosen once from the reference cell rather than once per
+volume, so all force-constant fits use the same supercell.
+
+The volume point directories (`qha_v0.940`, `qha_v0.960`, ...) each contain the
+static SCF input and a nested `workflow_phonon.json`. `workflow run` executes
+both the static task and every nested displaced task:
+
+```text
+abacustools workflow run -j JOB --workflow qha
+abacustools workflow qha postprocess -j JOB \
+    --mesh 20 20 20 --temperature 300 --tmin 0 --tmax 1000
+```
+
+Postprocessing reads one converged static energy and one force-constant set per
+volume, fits the free-energy isotherms with `--eos` (`vinet` by default,
+`murnaghan` or `birch_murnaghan` are also available), and writes:
+
+- `qha_results.json`, including the equilibrium volume, Gibbs free energy,
+  bulk modulus, constant-pressure heat capacity, thermodynamic Grueneisen
+  parameter, volumetric thermal expansion
+  `beta = (1/V) dV/dT`, and isotropic linear expansion `beta/3`;
+- `qha_thermal_expansion.dat` with temperature, volumetric expansion and
+  isotropic linear expansion;
+- `qha_thermal_expansion.png` with equilibrium volume and expansion curves.
+
+Phonopy 4's `run_qha` result objects are used when available; older Phonopy
+releases go through the equivalent `PhonopyQHA` constructor. The input
+structure's fractional coordinates are kept during the volume scaling, so the
+reference cell must already contain the desired equilibrium internal
+coordinates. Relax internal coordinates separately at each volume if the
+material has free internal parameters that change with volume, then regenerate
+the volume grid from those structures.
 
 ## workflow thermal-conductivity
 
