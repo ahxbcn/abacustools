@@ -1,4 +1,4 @@
-"""End-to-end tests for the quasi-harmonic thermal-expansion workflow."""
+"""End-to-end tests for the quasi-harmonic thermodynamics workflow."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from unittest.mock import patch
 import numpy as np
 import phonopy
 
-from abacustools.commands.workflow.qha import postprocess, prepare
+from abacustools.commands.workflow.thermodynamics import postprocess, prepare
+from abacustools.main import _create_parser
 from abacustools.data.phonon import initialize_phonopy
 from abacustools.io.stru import AbacusSTRU
 
@@ -80,9 +81,9 @@ def _postprocess_args(job: Path, **overrides) -> Namespace:
         pressure=None,
         lattice_fit_degree=2,
         symmetrize=True,
-        output="qha_results.json",
-        plot="qha_thermal_expansion.png",
-        data="qha_thermal_expansion.dat",
+        output="thermodynamics_results.json",
+        plot="thermodynamic_properties.png",
+        data="thermodynamic_properties.dat",
     )
     values.update(overrides)
     return Namespace(**values)
@@ -90,7 +91,7 @@ def _postprocess_args(job: Path, **overrides) -> Namespace:
 
 def _fill_synthetic_results(job: Path) -> None:
     """Write a known E(V) and phonon softening ``omega ∝ V ** -gamma``."""
-    manifest = json.loads((job / "workflow_qha.json").read_text(encoding="utf-8"))
+    manifest = json.loads((job / "workflow_thermodynamics.json").read_text(encoding="utf-8"))
     reference_volume = float(manifest["reference_volume"])
     for point in manifest["points"]:
         volume_job = job / point["name"]
@@ -120,14 +121,23 @@ def _fill_synthetic_results(job: Path) -> None:
             )
 
 
-class TestQHAWorkflow(unittest.TestCase):
+class TestThermodynamicsWorkflow(unittest.TestCase):
+    def test_thermodynamics_is_the_primary_name_with_qha_aliases(self) -> None:
+        parser = _create_parser("abacustools")
+        canonical = parser.parse_args(["workflow", "thermodynamics", "prepare", "-j", "job"])
+        qha = parser.parse_args(["workflow", "qha", "prepare", "-j", "job"])
+        quasi_harmonic = parser.parse_args(["workflow", "quasi-harmonic", "prepare", "-j", "job"])
+
+        self.assertIs(qha.handler, canonical.handler)
+        self.assertIs(quasi_harmonic.handler, canonical.handler)
+
     def test_prepare_writes_static_and_phonon_jobs_at_every_volume(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             job = _source_job(Path(temporary) / "job")
 
             self.assertEqual(prepare(_prepare_args(job)), 0)
 
-            manifest = json.loads((job / "workflow_qha.json").read_text())
+            manifest = json.loads((job / "workflow_thermodynamics.json").read_text())
             self.assertEqual(len(manifest["tasks"]), 5)
             self.assertEqual(manifest["volume_scales"], [0.96, 0.98, 1.0, 1.02, 1.04])
             for point in manifest["points"]:
@@ -148,7 +158,7 @@ class TestQHAWorkflow(unittest.TestCase):
 
             self.assertEqual(postprocess(_postprocess_args(job)), 0)
 
-            result = json.loads((job / "qha_results.json").read_text())
+            result = json.loads((job / "thermodynamics_results.json").read_text())
             self.assertEqual(result["temperatures_k"], [0.0, 100.0, 200.0, 300.0, 400.0])
             self.assertGreater(
                 result["at_temperature"]["volumetric_thermal_expansion_1_per_k"],
@@ -167,9 +177,9 @@ class TestQHAWorkflow(unittest.TestCase):
                 GAMMA,
                 delta=0.1,
             )
-            self.assertTrue((job / "qha_thermal_expansion.png").is_file())
-            data = np.loadtxt(job / "qha_thermal_expansion.dat")
-            self.assertEqual(data.shape, (5, 3))
+            self.assertTrue((job / "thermodynamic_properties.png").is_file())
+            data = np.loadtxt(job / "thermodynamic_properties.dat")
+            self.assertEqual(data.shape, (5, 8))
 
     def test_postprocess_uses_the_legacy_phonopy_qha_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -200,7 +210,7 @@ class TestQHAWorkflow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             job = _source_job(Path(temporary) / "job")
             self.assertEqual(prepare(_prepare_args(job)), 0)
-            manifest_path = job / "workflow_qha.json"
+            manifest_path = job / "workflow_thermodynamics.json"
             manifest = json.loads(manifest_path.read_text())
             manifest["tasks"] = manifest["tasks"][:4]
             manifest["points"] = manifest["points"][:4]

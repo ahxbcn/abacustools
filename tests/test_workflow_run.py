@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from abacustools.commands.workflow.run import _expand_task_names
+from abacustools.commands.workflow.run import _expand_task_names, _normalise_workflow_name
 from abacustools.core.execution import (
     _session_inputs,
     load_task_specs,
@@ -70,7 +70,9 @@ class TestWorkflowExecutionPlan(unittest.TestCase):
 
             tasks = load_task_specs(job, ["a", "b", "c"], workflow="vibration")
             groups = plan_task_groups(tasks)
-            self.assertEqual([[task.name for task in group.tasks] for group in groups], [["a", "b"], ["c"]])
+            self.assertEqual(
+                [[task.name for task in group.tasks] for group in groups], [["a", "b"], ["c"]]
+            )
 
             report = run_workflow_tasks(
                 job,
@@ -193,10 +195,14 @@ class TestWorkflowExecutionPlan(unittest.TestCase):
             self.assertEqual(report["skipped"], ["a"])
             self.assertEqual(report["groups"][0]["tasks"], ["b"])
 
-    def test_qha_expands_static_volume_and_nested_phonon_tasks(self) -> None:
+    def test_qha_aliases_resolve_to_thermodynamics(self) -> None:
+        self.assertEqual(_normalise_workflow_name("qha"), "thermodynamics")
+        self.assertEqual(_normalise_workflow_name("quasi-harmonic"), "thermodynamics")
+
+    def test_thermodynamics_expands_static_volume_and_nested_phonon_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             job = Path(temporary)
-            volume = "qha_v1.000"
+            volume = "thermo_v1.000"
             write_task(job / volume, [(0.0, 0.0, 0.0)])
             write_task(job / volume / "disp-0000", [(0.1, 0.0, 0.0)])
             nested = {
@@ -204,23 +210,19 @@ class TestWorkflowExecutionPlan(unittest.TestCase):
                 "workflow": "phonon",
                 "tasks": ["disp-0000"],
             }
-            (job / volume / "workflow_phonon.json").write_text(
-                json.dumps(nested), encoding="utf-8"
-            )
+            (job / volume / "workflow_phonon.json").write_text(json.dumps(nested), encoding="utf-8")
             manifest = {
                 "format": 1,
-                "workflow": "qha",
+                "workflow": "thermodynamics",
                 "tasks": [volume],
             }
-            (job / "workflow_qha.json").write_text(
+            (job / "workflow_thermodynamics.json").write_text(
                 json.dumps(manifest), encoding="utf-8"
             )
 
-            tasks = _expand_task_names(job, "qha")
+            tasks = _expand_task_names(job, "thermodynamics")
             self.assertEqual(tasks, [volume, f"{volume}/disp-0000"])
-            report = run_workflow_tasks(
-                job, "qha", tasks, backend="auto", dry_run=True
-            )
+            report = run_workflow_tasks(job, "thermodynamics", tasks, backend="auto", dry_run=True)
             self.assertEqual(report["task_count"], 2)
 
     def test_other_workflows_are_rejected(self) -> None:

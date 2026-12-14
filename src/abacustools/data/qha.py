@@ -4,7 +4,7 @@ The workflow supplies one phonon calculation and one static total energy per
 volume.  Phonopy fits the free-energy isotherms with an equation of state and
 derives the equilibrium volume, bulk modulus, heat capacity and thermal
 expansion at every temperature.  This module contains the validation and the
-version adapter around Phonopy's QHA APIs; the command module only prepares
+version adapter around Phonopy's QHA APIs; the thermodynamics command module only prepares
 the task directories and renders the result.
 """
 
@@ -36,7 +36,7 @@ DEFAULT_EOS = "vinet"
 
 
 def volume_scale_grid(start: float, end: float, step: float) -> List[float]:
-    """Return the relative volumes used by the QHA workflow.
+    """Return the relative volumes used by the thermodynamics workflow.
 
     Args:
         start: Smallest relative volume.
@@ -70,7 +70,7 @@ def volume_scale_grid(start: float, end: float, step: float) -> List[float]:
 
 
 def temperature_grid(tmin: float, tmax: float, tstep: float) -> List[float]:
-    """Return the temperatures reported by the QHA workflow.
+    """Return the temperatures reported by the thermodynamics workflow.
 
     Args:
         tmin: Lowest reported temperature in K.

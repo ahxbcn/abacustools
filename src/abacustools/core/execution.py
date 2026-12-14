@@ -47,7 +47,7 @@ FORCE_SOCKET_WORKFLOWS = frozenset(
         "phonon",
         "thermal_conductivity",
         "gruneisen",
-        "qha",
+        "thermodynamics",
     }
 )
 

@@ -1,11 +1,11 @@
-"""The ``abacustools workflow qha`` workflow.
+"""The ``abacustools workflow thermodynamics`` workflow.
 
 The workflow prepares one static SCF calculation and one ordinary phonon
 workflow for every point of an isotropic volume grid.  Postprocessing reads the
 static energies and force constants, then hands the volume grid to Phonopy's
-quasi-harmonic approximation.  The reported thermal expansion is the
-volumetric coefficient ``beta = (1/V) dV/dT``; the isotropic linear coefficient
-is ``beta / 3``.
+quasi-harmonic approximation.  Besides thermal expansion, the report contains
+the equilibrium volume, Gibbs free energy, bulk modulus, constant-pressure heat
+capacity and thermodynamic Grueneisen parameter.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ from .phonon import prepare_phonon_jobs
 
 def _task_name(scale: float) -> str:
     """Return the directory name of one relative-volume point."""
-    return f"qha_v{scale:.3f}"
+    return f"thermo_v{scale:.3f}"
 
 
 def _register_prepare_arguments(parser: argparse.ArgumentParser) -> None:
@@ -120,7 +120,7 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
         "--job",
         type=Path,
         required=True,
-        help="Directory holding the prepared QHA volume calculations.",
+        help="Directory holding the prepared thermodynamics volume calculations.",
     )
     parser.add_argument(
         "-v",
@@ -142,7 +142,7 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
         "--temperature",
         type=float,
         default=298.15,
-        help="Temperature of the reported expansion coefficient in K, default: 298.15.",
+        help="Temperature of the reported thermodynamic properties in K, default: 298.15.",
     )
     parser.add_argument(
         "--tmin",
@@ -196,17 +196,17 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-o",
         "--output",
-        default="qha_results.json",
+        default="thermodynamics_results.json",
         help="Output JSON filename, relative to JOB by default.",
     )
     parser.add_argument(
         "--plot",
-        default="qha_thermal_expansion.png",
+        default="thermodynamic_properties.png",
         help="Equilibrium-volume and expansion plot, relative to JOB by default.",
     )
     parser.add_argument(
         "--data",
-        default="qha_thermal_expansion.dat",
+        default="thermodynamic_properties.dat",
         help="Numeric temperature/expansion table, relative to JOB by default.",
     )
 
@@ -274,7 +274,7 @@ def prepare(args: argparse.Namespace) -> int:
 
     write_manifest(
         job,
-        "qha",
+        "thermodynamics",
         tasks=names,
         points=points,
         volume_scales=scales,
@@ -286,7 +286,7 @@ def prepare(args: argparse.Namespace) -> int:
     )
     cli_output(
         "  run the static and displaced calculations, then use "
-        f"'abacustools workflow qha postprocess -j {job}'"
+        f"'abacustools workflow thermodynamics postprocess -j {job}'"
     )
     return 0
 
@@ -295,21 +295,23 @@ def _manifest_points(manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Return and validate the volume points recorded during preparation."""
     points = manifest.get("points")
     if not isinstance(points, list) or len(points) < MINIMUM_VOLUME_POINTS:
-        raise RuntimeError("the QHA manifest does not contain at least five volume points")
+        raise RuntimeError(
+            "the thermodynamics manifest does not contain at least five volume points"
+        )
     tasks = manifest.get("tasks")
     if not isinstance(tasks, list) or len(tasks) != len(points):
-        raise RuntimeError("the QHA manifest does not match its task list")
+        raise RuntimeError("the thermodynamics manifest does not match its task list")
     validated = []
     for name, point in zip(tasks, points):
         if not isinstance(point, dict) or str(point.get("name")) != str(name):
-            raise RuntimeError("invalid volume point in the QHA manifest")
+            raise RuntimeError("invalid volume point in the thermodynamics manifest")
         try:
             scale = float(point["scale"])
             volume = float(point["volume"])
         except (KeyError, TypeError, ValueError) as error:
-            raise RuntimeError("invalid volume point in the QHA manifest") from error
+            raise RuntimeError("invalid volume point in the thermodynamics manifest") from error
         if not np.isfinite(scale) or not np.isfinite(volume) or volume <= 0.0:
-            raise RuntimeError("invalid volume point in the QHA manifest")
+            raise RuntimeError("invalid volume point in the thermodynamics manifest")
         validated.append(
             {
                 "name": str(name),
@@ -386,11 +388,11 @@ def _plot_qha(
 
 
 def postprocess(args: argparse.Namespace) -> int:
-    """Run Phonopy QHA and write thermal expansion results and a plot."""
+    """Run Phonopy QHA and write thermodynamic results and plots."""
     job = Path(args.job).absolute()
     if not job.is_dir():
         raise RuntimeError(f"job directory does not exist: {job}")
-    manifest = read_manifest(job, "qha", [])
+    manifest = read_manifest(job, "thermodynamics", [])
     points = _manifest_points(manifest)
     temperatures = temperature_grid(args.tmin, args.tmax, args.tstep)
     temperature_inputs = qha_temperature_inputs(temperatures)
@@ -504,13 +506,28 @@ def postprocess(args: argparse.Namespace) -> int:
     )
     np.savetxt(
         data,
-        np.column_stack((result_temperatures, volumetric, linear)),
-        header="temperature_K volumetric_thermal_expansion_1_per_K "
-        "linear_thermal_expansion_1_per_K",
+        np.column_stack(
+            (
+                result_temperatures,
+                equilibrium_volumes,
+                gibbs,
+                bulk_moduli,
+                heat_capacity,
+                gruneisen,
+                volumetric,
+                linear,
+            )
+        ),
+        header=(
+            "temperature_K equilibrium_volume_Angstrom3 gibbs_free_energy_eV "
+            "bulk_modulus_GPa heat_capacity_P_J_per_K_mol grueneisen "
+            "volumetric_thermal_expansion_1_per_K "
+            "linear_thermal_expansion_1_per_K"
+        ),
     )
 
     report = {
-        "workflow": "qha",
+        "workflow": "thermodynamics",
         "method": (
             "phonopy quasi-harmonic approximation: free-energy isotherm EOS "
             "fit over a finite-difference phonon volume grid"
@@ -563,6 +580,14 @@ def postprocess(args: argparse.Namespace) -> int:
         "  equilibrium volume: "
         f"{values_at_temperature['equilibrium_volume_angstrom3']:.8f} Angstrom^3"
     )
+    cli_output(f"  bulk modulus: {values_at_temperature['bulk_modulus_gpa']:.4f} GPa")
+    cli_output(
+        "  heat capacity at constant pressure: "
+        f"{values_at_temperature['heat_capacity_p_j_per_k_mol']:.4f} J/K/mol"
+    )
+    cli_output(
+        f"  thermodynamic Grueneisen parameter: {values_at_temperature['gruneisen_parameter']:.4f}"
+    )
     cli_output(
         "  volumetric thermal expansion: "
         f"{values_at_temperature['volumetric_thermal_expansion_1_per_k']:.6e} 1/K"
@@ -581,10 +606,11 @@ def register_parser(subparsers) -> None:
     """Register the QHA preparation and postprocessing stages."""
     register_stages(
         subparsers,
-        "qha",
-        "Calculate thermal expansion with Phonopy's quasi-harmonic approximation.",
+        "thermodynamics",
+        "Calculate thermodynamic properties with Phonopy's quasi-harmonic approximation.",
         prepare,
         postprocess,
         _register_prepare_arguments,
         _register_postprocess_arguments,
+        aliases=["qha", "quasi-harmonic"],
     )

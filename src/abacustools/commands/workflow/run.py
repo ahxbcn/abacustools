@@ -103,6 +103,8 @@ def _normalise_workflow_name(name: str) -> str:
     key = name.strip().lower().replace("-", "_")
     return {
         "grueneisen": "gruneisen",
+        "qha": "thermodynamics",
+        "quasi_harmonic": "thermodynamics",
         "kappa": "thermal_conductivity",
         "magj": "exchange",
     }.get(key, key)
@@ -145,7 +147,7 @@ def _expand_task_names(job: Path, workflow: str) -> list[str]:
     if not isinstance(tasks, list) or not tasks:
         raise RuntimeError(f"workflow manifest has no tasks: {job}")
 
-    if workflow not in {"gruneisen", "qha"}:
+    if workflow not in {"gruneisen", "thermodynamics"}:
         return [str(task) for task in tasks]
 
     expanded: list[str] = []
@@ -158,7 +160,7 @@ def _expand_task_names(job: Path, workflow: str) -> list[str]:
             raise RuntimeError(
                 f"{workflow} volume has no phonon tasks: {volume_job}"
             )
-        if workflow == "qha":
+        if workflow == "thermodynamics":
             expanded.append(volume_name)
         expanded.extend(f"{volume_name}/{task}" for task in nested_tasks)
     return expanded
