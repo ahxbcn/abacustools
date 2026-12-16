@@ -217,10 +217,12 @@ menu-specific branching in command modules.
   message naming the missing package and how to install it. `integrations/`
   holds those adapters, `abacuslite` and `pyatb` among them.
 - Extras shipped today: `mp` (`mp-api`, the Materials Project family),
-  `baderkit` (library backend of `postprocess bader`), `pyatb` (`workflow
-  dielectric`). The comments in `pyproject.toml` are the source of truth for
-  why each exists; note that `baderkit` pins `pymatgen <= 2025.10.7` and can
-  downgrade the pymatgen of an environment that already has a newer one.
+  `baderkit` (library backend of `postprocess bader`), `hiphive` (crystal-
+  symmetry force-constant projection in `workflow phonon`), and `pyatb`
+  (`workflow dielectric`). The comments in `pyproject.toml` are the source of
+  truth for why each exists; note that `baderkit` pins `pymatgen <= 2025.10.7`
+  and can downgrade the pymatgen of an environment that already has a newer
+  one.
 - `workflow dielectric` needs `pyatb`, whose compute core is C++ behind a
   compiled extension and which parallelises through `mpi4py`. The extra
   installs the Python package; the MPI runtime comes from the environment
@@ -280,7 +282,7 @@ menu-specific branching in command modules.
 - Use `tmp_path` / `tempfile` for file I/O; never depend on network access or a
   real ABACUS binary. Prefer small synthetic fixtures over large reference files.
 - A handful of skips are expected by design: optional packages not installed
-  (pyatb, phono3py, baderkit) and optional reference structures under
+  (hiphive, pyatb, phono3py, baderkit) and optional reference structures under
   `tests/fixtures/`. "The suite passes" means no new failures *and* no new
   skips; never mute a new test with a skip that does not state what is
   missing and why.

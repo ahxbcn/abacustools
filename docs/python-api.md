@@ -24,6 +24,28 @@ pseudopotential and orbital readers (`UPF`, `AbacusNAO`), the Molden types
 abacustools` stays cheap and a defining module is loaded only when its name is
 first used; `dir(abacustools)` lists the whole set.
 
+## Force-constant symmetrization
+
+A finished Phonopy object can be symmetrized with either Phonopy's default
+translation/permutation symmetrization or hiphive's crystal-symmetry
+projection:
+
+```python
+from abacustools.data.phonon import symmetrize_force_constants
+
+report = symmetrize_force_constants(
+    phonon,
+    backend="hiphive",
+    symprec=1e-5,
+    hiphive_cutoff=4.0,
+)
+```
+
+The report records the chosen backend, the hiphive cutoff, the detected space
+group and the number of symmetry-adapted parameters. The `hiphive` backend
+needs the optional package and imports it only when selected; install it with
+`python -m pip install -e '.[hiphive]'`.
+
 ## Extended FNV defect correction
 
 The vacancy workflow uses the same correction API that scripts can call

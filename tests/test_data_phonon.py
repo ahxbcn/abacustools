@@ -12,9 +12,11 @@ from abacustools.data.phonon import (
     collect_forces,
     displacement_task,
     displacement_tasks,
+    initialize_phonopy,
     jsonable,
     moved_mode_indices,
     read_forces,
+    symmetrize_force_constants,
     validate_displacement_entries,
     validate_mesh,
     validate_positive_float,
@@ -291,3 +293,18 @@ def test_moved_mode_indices_reproduce_the_wurtzite_gamma_point() -> None:
 def test_moved_mode_indices_rejects_spectra_of_different_size() -> None:
     with pytest.raises(ValueError, match="same number of modes"):
         moved_mode_indices([0.0, 1.0], [0.0])
+
+
+def test_initialize_phonopy_forwards_the_symmetry_tolerance() -> None:
+    structure = _structure("10 0 0\n0 10 0\n0 0 10")
+    phonon = initialize_phonopy(structure, [1, 1, 1], symprec=1e-3)
+
+    assert phonon.symmetry.tolerance == pytest.approx(1e-3)
+
+
+def test_symmetrize_force_constants_rejects_an_unknown_backend() -> None:
+    structure = _structure("10 0 0\n0 10 0\n0 0 10")
+    phonon = initialize_phonopy(structure, [1, 1, 1])
+
+    with pytest.raises(ValueError, match="phonopy.*hiphive"):
+        symmetrize_force_constants(phonon, backend="other")
