@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from abacustools.core.input_prep import InputPreparer
+from abacustools.data.kpt import active_kspacing, mesh_from_kspacing
 from abacustools.io.abacus import FormatKpt, ReadKpt, WriteKpt
 
 
@@ -40,6 +42,25 @@ def _source_and_library(tmp_path: Path) -> tuple[Path, Path]:
     (library / "Si.upf").write_text("pseudo", encoding="utf-8")
     (library / "Si.orb").write_text("orbital", encoding="utf-8")
     return source, library
+
+
+def test_mesh_from_kspacing_uses_abacus_input_units() -> None:
+    # A 2 Angstrom cubic cell has |b| = 1.662 1/Bohr.
+    structure = SimpleNamespace(
+        cell=[[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]
+    )
+    assert mesh_from_kspacing(structure, 0.5) == [4, 4, 4]
+    assert mesh_from_kspacing(structure, [0.5, 0.25, 1.0]) == [4, 7, 2]
+    assert mesh_from_kspacing(structure, "0.5 0.25 1.0") == [4, 7, 2]
+    with pytest.raises(ValueError, match="kspacing"):
+        mesh_from_kspacing(structure, [0.5, 0.0, 0.5])
+
+
+def test_active_kspacing_respects_gamma_only() -> None:
+    assert active_kspacing({"kspacing": 0.2}) == 0.2
+    assert active_kspacing({"kspacing": [0.2, 0.2, 0.2]}) == [0.2, 0.2, 0.2]
+    assert active_kspacing({"gamma_only": 1, "kspacing": 0.2}) is None
+    assert active_kspacing({"kspacing": 0}) is None
 
 
 def test_gamma_and_mp_meshes() -> None:

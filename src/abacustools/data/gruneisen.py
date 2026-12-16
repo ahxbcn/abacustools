@@ -32,6 +32,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 import numpy as np
 
 from abacustools.core.constant import BOLTZMANN_CONSTANT_EV_PER_K, PLANCK_CONSTANT, ELEMENTARY_CHARGE
+from abacustools.data.kpt import mesh_from_kspacing
+from abacustools.data.phonon import validate_supercell
 from abacustools.io.stru import AbacusSTRU
 
 
@@ -120,6 +122,39 @@ def scaled_cell(structure: AbacusSTRU, strain: float) -> AbacusSTRU:
     result.cell = (np.asarray(structure.cell, dtype=float) * factor).tolist()
     result.coords_direct = np.asarray(structure.coords_direct, dtype=float).tolist()
     return result
+
+
+def fixed_supercell_kpoint_mesh(
+    structure: AbacusSTRU,
+    supercell: Sequence[int],
+    kspacing: Any,
+) -> List[int]:
+    """Return the fixed mesh for an ABACUS k-spacing on a supercell.
+
+    ABACUS interprets ``kspacing`` against the lattice of the cell that is
+    actually run, which for a phonon calculation is the supercell.  Evaluating
+    it once on the reference supercell gives a single integer mesh that can be
+    written as an explicit KPT file for every strained volume.
+
+    Args:
+        structure: Reference unit cell.
+        supercell: Diagonal supercell repetitions.
+        kspacing: One value or three values from ABACUS ``INPUT``, in
+            1/Bohr.
+
+    Returns:
+        The three mesh subdivisions for the supercell.
+
+    Raises:
+        ValueError: When the supercell or k-spacing is invalid.
+    """
+    repetitions = validate_supercell(supercell)
+    supercell_structure = deepcopy(structure)
+    supercell_structure.cell = (
+        np.asarray(structure.cell, dtype=float)
+        * np.asarray(repetitions, dtype=float)[:, None]
+    ).tolist()
+    return mesh_from_kspacing(supercell_structure, kspacing)
 
 
 def mode_heat_capacity(

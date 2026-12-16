@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -29,12 +30,15 @@ from abacustools.data.gruneisen import (
     DEFAULT_STRAIN,
     DEFAULT_TEMPERATURE,
     cell_volume,
+    fixed_supercell_kpoint_mesh,
     gruneisen_temperature,
     scaled_cell,
     summarize,
     validate_strain,
 )
+from abacustools.data.kpt import active_kspacing
 from abacustools.data.phonon import (
+    automatic_supercell,
     band_path,
     jsonable,
     load_workflow_phonon,
@@ -42,6 +46,7 @@ from abacustools.data.phonon import (
     validate_supercell,
 )
 from abacustools.data.versions import default_version
+from abacustools.io.abacus import WriteKpt
 from abacustools.core.job import read_job_structure
 
 from .common import (
@@ -203,32 +208,71 @@ def prepare(args: argparse.Namespace) -> int:
     if not job.is_dir():
         raise RuntimeError(f"job directory does not exist: {job}")
     strain = validate_strain(args.strain)
-    supercell = (
-        validate_supercell(args.supercell) if args.supercell is not None else None
-    )
     if not np.isfinite(args.min_supercell_length) or args.min_supercell_length <= 0.0:
         raise ValueError("min_supercell_length must be a positive finite number")
     if not np.isfinite(args.displacement_stepsize) or args.displacement_stepsize <= 0.0:
         raise ValueError("displacement_stepsize must be a positive finite number")
 
     inputs, stru_filename, structure = read_job_structure(job)
-    kpoint = kpoint_filename(job, inputs)
+    supercell = (
+        validate_supercell(args.supercell)
+        if args.supercell is not None
+        else automatic_supercell(structure, float(args.min_supercell_length))
+    )
+    kspacing = active_kspacing(inputs)
+    prepared_inputs = deepcopy(inputs)
+    converted_mesh = None
+    if kspacing is not None:
+        converted_mesh = fixed_supercell_kpoint_mesh(structure, supercell, kspacing)
+        prepared_inputs.pop("kspacing", None)
+        prepared_inputs["kpoint_file"] = "KPT"
+        kpoint = None
+    else:
+        kpoint = kpoint_filename(job, inputs)
     clear_generated_jobs(job, list(_TASKS), override=args.override)
 
     cli_output(f"  job: {job}")
     cli_output(f"  volume strain: ±{strain:g}")
+    if converted_mesh is not None:
+        spacing_text = (
+            " ".join(str(value) for value in kspacing)
+            if isinstance(kspacing, (list, tuple))
+            else str(kspacing)
+        )
+        mesh_text = " ".join(str(value) for value in converted_mesh)
+        supercell_text = " ".join(str(value) for value in supercell)
+        cli_output(
+            f"  k-points: converted kspacing {spacing_text} to explicit KPT "
+            f"mesh {mesh_text} for the {supercell_text} supercell"
+        )
+        cli_output(
+            "  note: kspacing was removed from all generated INPUT files so the "
+            "reference, expanded and compressed volumes and their displaced "
+            "supercells share one fixed k-point mesh."
+        )
+        cli_output(
+            "        Leaving kspacing in place would let volume scaling change "
+            "the rounded k-point count and add discontinuities to the "
+            "finite-difference Grueneisen parameters."
+        )
     volumes: Dict[str, float] = {}
     for name, sign in zip(_TASKS, _STRAIN_SIGNS):
         volume_job = job / name
         cell = structure if sign == 0.0 else scaled_cell(structure, sign * strain)
         write_abacus_job(
-            inputs,
+            prepared_inputs,
             cell,
             job,
             volume_job,
             stru_filename=stru_filename,
             kpoint=kpoint,
         )
+        if converted_mesh is not None:
+            WriteKpt(
+                [*converted_mesh, 0, 0, 0],
+                str(volume_job / "KPT"),
+                "gamma",
+            )
         prepare_phonon_jobs(
             volume_job,
             supercell=supercell,
@@ -238,6 +282,24 @@ def prepare(args: argparse.Namespace) -> int:
         )
         volumes[name] = cell_volume(cell.cell)
         cli_output(f"  volume {name}: {volumes[name]:.4f} Angstrom^3")
+
+    if converted_mesh is not None:
+        kpoint_metadata: Dict[str, Any] = {
+            "mode": "explicit",
+            "source": "kspacing",
+            "kspacing": kspacing,
+            "file": "KPT",
+            "mesh": converted_mesh,
+            "cell": "supercell",
+        }
+    elif kpoint is not None:
+        kpoint_metadata = {
+            "mode": "explicit",
+            "source": "kpt",
+            "file": kpoint,
+        }
+    else:
+        kpoint_metadata = {"mode": "gamma_only"}
 
     write_manifest(
         job,
@@ -249,9 +311,12 @@ def prepare(args: argparse.Namespace) -> int:
         displacement_stepsize=float(args.displacement_stepsize),
         min_supercell_length=float(args.min_supercell_length),
         stru_filename=stru_filename,
+        kpoint=kpoint_metadata,
     )
-    cli_output("  submit the displaced calculations of the three volumes, then run "
-          f"'abacustools workflow gruneisen postprocess -j {job}'")
+    cli_output(
+        "  submit the displaced calculations of the three volumes, then run "
+        f"'abacustools workflow gruneisen postprocess -j {job}'"
+    )
     return 0
 
 

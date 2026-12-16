@@ -20,6 +20,7 @@ from abacustools.core.constant import ANG_TO_BOHR, BOHR_TO_ANG
 from abacustools.data.dimensionality import DIMENSIONALITY_LABELS, classify_dimensionality
 from abacustools.io.abacus import (
     FormatKpt,
+    IsEnabled,
     ReadKpt,
     kspacing2kpt,
 )
@@ -152,6 +153,58 @@ def mesh_from_spacing(structure, spacing: float | Sequence[float]) -> list[int]:
     return [int(value) for value in kspacing2kpt(bohr_spacing, cell_bohr)]
 
 
+def active_kspacing(inputs: dict[str, Any]) -> Optional[Any]:
+    """Return the k-spacing that controls an ABACUS INPUT, if any.
+
+    ``gamma_only`` takes precedence over ``kspacing`` in ABACUS, so a positive
+    ``kspacing`` is ignored when Gamma-only sampling is enabled.
+
+    Args:
+        inputs: Parsed ABACUS ``INPUT`` mapping.
+
+    Returns:
+        The positive ``kspacing`` value, or ``None`` when no k-spacing controls
+        the calculation.
+    """
+    if IsEnabled(inputs.get("gamma_only", 0)):
+        return None
+    kspacing = inputs.get("kspacing")
+    if kspacing is None or not IsEnabled(kspacing):
+        return None
+    return kspacing
+
+
+def mesh_from_kspacing(
+    structure,
+    kspacing: float | Sequence[float],
+) -> list[int]:
+    """Return the ABACUS k-point mesh for a target k-spacing.
+
+    Unlike :func:`mesh_from_spacing`, the spacing is in ABACUS ``INPUT``
+    units, i.e. 1/Bohr. The conversion follows ABACUS's rule
+    ``nk_i = max(1, int(|b_i| / kspacing_i) + 1)``.
+
+    Args:
+        structure: Structure whose cell determines the reciprocal vectors.
+        kspacing: One value or three values in 1/Bohr.
+
+    Returns:
+        list: The three mesh subdivisions.
+
+    Raises:
+        ValueError: When the spacing is not one or three positive finite
+            numbers.
+    """
+    values = (
+        [float(value) for value in kspacing.split()]
+        if isinstance(kspacing, str)
+        else kspacing
+    )
+    values = _spacing_vector(values, "kspacing")
+    cell_bohr = np.asarray(structure.cell, dtype=float) * ANG_TO_BOHR
+    return [int(value) for value in kspacing2kpt(values, cell_bohr)]
+
+
 def spacing_from_mesh(structure, mesh: Sequence[int]) -> list[Optional[float]]:
     """Return the k-spacing in 1/Angstrom that a mesh realizes.
 
@@ -201,8 +254,7 @@ def mesh_from_job(job: str | Path, inputs: dict[str, Any], structure) -> Tuple[l
 
     kspacing = inputs.get("kspacing")
     if kspacing not in (None, 0, "0", "0.0"):
-        cell_bohr = np.asarray(structure.cell, dtype=float) * ANG_TO_BOHR
-        mesh = kspacing2kpt(kspacing, cell_bohr)
+        mesh = mesh_from_kspacing(structure, kspacing)
         return [float(value) for value in mesh] + [0.0, 0.0, 0.0], "gamma"
 
     parsed = ReadKpt(str(job))

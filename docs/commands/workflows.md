@@ -477,7 +477,21 @@ over `--tmin/--tmax/--tstep`. Every volume has to be computed with the same
 supercell, k mesh and displacement step, because the three force constant fits
 are compared with each other, and the strain has to stay where the central
 difference of the frequencies is meaningful, which is why `--strain` is limited
-to 0.1 to 5 percent. The zero frequency translations at Gamma carry no parameter
+to 0.1 to 5 percent. When `--supercell` is omitted, the automatic supercell is
+chosen from the reference cell and shared by all three volumes.
+
+If the reference `INPUT` uses `kspacing` instead of an explicit KPT file, the
+prepare stage evaluates that spacing once on the reference supercell, writes the
+resulting integer mesh as an explicit `KPT` file, and removes `kspacing` from
+every generated `INPUT`. The same KPT file is reused by all three volumes and
+their displaced supercells, and the terminal reports the converted spacing,
+supercell and fixed mesh. This avoids volume scaling changing the rounded
+k-point count between volumes, which would introduce a discontinuity into the
+force constants and the finite-difference Grueneisen parameters. The source
+`INPUT` is not modified; `workflow_gruneisen.json` records the conversion under
+`kpoint`.
+
+The zero frequency translations at Gamma carry no parameter
 at all; modes whose parameter comes out as a non-finite number are left out of
 the averages and counted in the report. The non-analytical correction is not
 applied, since its parameters would have to be computed for every volume as

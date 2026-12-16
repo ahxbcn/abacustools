@@ -13,10 +13,13 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from abacustools.commands.workflow.gruneisen import postprocess, prepare
 from abacustools.data.gruneisen import cell_volume
+from abacustools.io.abacus import ReadInput, ReadKpt
 from abacustools.io.stru import AbacusSTRU
 
 from test_workflow_phonon_postprocess import _build_synthetic_phonon_job
@@ -52,11 +55,12 @@ Si
 """
 
 
-def _source_job(job: Path) -> Path:
+def _source_job(job: Path, *, input_text: str | None = None) -> Path:
     """Write the reference cell the preparation stage starts from."""
     job.mkdir(parents=True, exist_ok=True)
     (job / "INPUT").write_text(
-        "INPUT_PARAMETERS\ncalculation scf\ngamma_only 1\nscf_thr 1e-8\n",
+        input_text
+        or "INPUT_PARAMETERS\ncalculation scf\ngamma_only 1\nscf_thr 1e-8\n",
         encoding="utf-8",
     )
     (job / "STRU").write_text(_STRU, encoding="utf-8")
@@ -183,6 +187,71 @@ class TestGrueneisenWorkflow(unittest.TestCase):
             self.assertAlmostEqual(
                 manifest["volumes"]["gruneisen_vm"] / reference, 1.0 - STRAIN
             )
+
+    def test_prepare_converts_kspacing_to_a_shared_kpt_mesh(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            job = _source_job(
+                Path(temporary) / "job",
+                input_text=(
+                    "INPUT_PARAMETERS\n"
+                    "calculation scf\n"
+                    "kspacing 0.157\n"
+                    "scf_thr 1e-8\n"
+                ),
+            )
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(
+                    prepare(_prepare_args(job, supercell=[2, 2, 2])),
+                    0,
+                )
+
+            printed = output.getvalue()
+            self.assertIn("converted kspacing 0.157", printed)
+            self.assertIn("explicit KPT mesh 6 6 6", printed)
+            self.assertIn("share one fixed k-point mesh", printed)
+            self.assertIn("volume scaling", printed)
+
+            # The source INPUT and directory are left untouched.
+            source_inputs = ReadInput(job / "INPUT")
+            self.assertEqual(source_inputs["kspacing"], 0.157)
+            self.assertFalse((job / "KPT").exists())
+
+            manifest = json.loads(
+                (job / "workflow_gruneisen.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["kpoint"]["mode"], "explicit")
+            self.assertEqual(manifest["kpoint"]["source"], "kspacing")
+            self.assertEqual(manifest["kpoint"]["mesh"], [6, 6, 6])
+            self.assertEqual(manifest["kpoint"]["cell"], "supercell")
+
+            kpt_contents = set()
+            for task in manifest["tasks"]:
+                volume_job = job / task
+                volume_inputs = ReadInput(volume_job / "INPUT")
+                self.assertNotIn("kspacing", volume_inputs)
+                self.assertEqual(volume_inputs["kpoint_file"], "KPT")
+                kpt, model = ReadKpt(str(volume_job / "KPT"))
+                self.assertEqual(kpt, [6, 6, 6, 0.0, 0.0, 0.0])
+                self.assertEqual(model, "gamma")
+                kpt_contents.add((volume_job / "KPT").read_text(encoding="utf-8"))
+
+                phonon_manifest = json.loads(
+                    (volume_job / "workflow_phonon.json").read_text(encoding="utf-8")
+                )
+                for displacement in phonon_manifest["tasks"]:
+                    displacement_job = volume_job / displacement
+                    self.assertNotIn(
+                        "kspacing", ReadInput(displacement_job / "INPUT")
+                    )
+                    self.assertEqual(
+                        (displacement_job / "KPT").read_text(encoding="utf-8"),
+                        (volume_job / "KPT").read_text(encoding="utf-8"),
+                    )
+
+            # The 0.157 1/Bohr spacing sits close enough to an integer boundary
+            # that the three volumes would otherwise round to 6, 5 and 6 points.
+            self.assertEqual(len(kpt_contents), 1)
 
     def test_prepare_rejects_a_strain_outside_the_working_range(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
