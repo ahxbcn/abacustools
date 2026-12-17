@@ -631,7 +631,7 @@ def test_postprocess_rejects_a_bad_qpath(tmp_path: Path) -> None:
         postprocess(_postprocess_args(job, high_symm_points={"G": [0, 0, 0]}))
 
 
-def test_postprocess_accepts_a_custom_qpath(tmp_path: Path) -> None:
+def test_postprocess_accepts_a_custom_qpath(tmp_path: Path, capsys) -> None:
     job = tmp_path / "job"
     _build_synthetic_phonon_job(
         job,
@@ -655,9 +655,14 @@ def test_postprocess_accepts_a_custom_qpath(tmp_path: Path) -> None:
     report = _read_report(job)
     assert len(report["band_structure"]["distances"]) == 1
     assert np.shape(report["band_structure"]["frequencies"][0])[1] == 6
+    stdout = capsys.readouterr().out
+    assert "high-symmetry points" not in stdout
+    assert "q-point path" not in stdout
 
 
-def test_postprocess_uses_the_automatic_two_dimensional_qpath(tmp_path: Path) -> None:
+def test_postprocess_uses_the_automatic_two_dimensional_qpath(
+    tmp_path: Path, capsys
+) -> None:
     job = tmp_path / "job"
     _build_synthetic_phonon_job(
         job,
@@ -675,6 +680,12 @@ def test_postprocess_uses_the_automatic_two_dimensional_qpath(tmp_path: Path) ->
         for segment in qpoints
         for point in segment
     )
+    stdout = capsys.readouterr().out
+    assert "high-symmetry points (fractional):" in stdout
+    assert "G: (0.000000, 0.000000, 0.000000)" in stdout
+    assert "X: (0.500000, 0.000000, 0.000000)" in stdout
+    assert "M: (0.500000, 0.500000, 0.000000)" in stdout
+    assert "q-point path: G -> X -> M -> G" in stdout
 
 
 def test_postprocess_reports_the_gamma_mode_degeneracy(tmp_path: Path) -> None:

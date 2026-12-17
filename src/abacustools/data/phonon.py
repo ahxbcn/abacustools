@@ -22,7 +22,12 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
-from abacustools.data.kpt import BandPath, band_path as dimensional_band_path
+from abacustools.data.kpt import (
+    BandPath,
+    band_path as dimensional_band_path,
+    band_path_report,
+    segment_chains,
+)
 from abacustools.io.stru import AbacusSTRU
 
 
@@ -667,30 +672,15 @@ def _phonopy_path_from_band_path(
         str(node[4]): [float(value) for value in node[:3]]
         for node in path.nodes
     }
-    segments = [[str(start), str(end)] for start, end in path.segments]
-    if not segments:
+    chains = segment_chains(path.segments, coords)
+    if not chains:
         raise ValueError("the band path has no high-symmetry segments")
-
-    chains: list[list[str]] = []
-    for index, (start, end) in enumerate(segments):
-        missing = start if start not in coords else end
-        if missing not in coords:
-            raise ValueError(f"the band path has no coordinates for label {missing!r}")
-        if index == 0:
-            chains.append([start, end])
-            continue
-        previous_end = segments[index - 1][1]
-        connected = np.allclose(
-            np.asarray(coords[previous_end], dtype=float),
-            np.asarray(coords[start], dtype=float),
-            rtol=0.0,
-            atol=1e-10,
-        )
-        if connected:
-            chains[-1].append(end)
-        else:
-            chains.append([start, end])
-
+    for chain in chains:
+        for label in chain:
+            if label not in coords:
+                raise ValueError(
+                    f"the band path has no coordinates for label {label!r}"
+                )
     band_paths = [[coords[label] for label in chain] for chain in chains]
     from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
 
@@ -699,6 +689,129 @@ def _phonopy_path_from_band_path(
     )
     labels = [_phonopy_label(label) for chain in chains for label in chain]
     return qpoints, labels, connections
+
+
+def band_path_details(
+    structure: AbacusSTRU,
+    *,
+    qpath: Any = None,
+    high_symm_points: Any = None,
+    npoints: int = 101,
+    min_vacuum: float = 5.0,
+    path_mode: str = "auto",
+    symprec: float = 1e-5,
+) -> tuple[list[np.ndarray], list[str], list[bool], dict[str, Any]]:
+    """Return Phonopy q-points and a description of the selected q-path.
+
+    The first three values are the same as :func:`band_path`.  The fourth is
+    a JSON-compatible description containing the high-symmetry points and the
+    printable path selected for Phonopy.
+
+    Args:
+        structure: Reference cell the path is built for.
+        qpath: Path of labels, or a list of paths of labels.
+        high_symm_points: Mapping from label to fractional coordinates, needed
+            together with ``qpath``.
+        npoints: Number of points of every segment.
+        min_vacuum: Empty span in Angstrom that counts as vacuum for the
+            automatic path.
+        path_mode: ``auto`` follows the detected dimensionality; ``bulk``,
+            ``slab`` or ``wire`` forces one.
+        symprec: Symmetry tolerance in Angstrom for the automatic path.
+
+    Returns:
+        ``(qpoints, labels, connections, description)`` where ``description``
+        holds the high-symmetry points and selected q-point path.
+
+    Raises:
+        ValueError: When the path is incomplete, malformed, or cannot be built
+            for the dimensionality of the structure.
+    """
+    if (
+        not isinstance(npoints, int)
+        or isinstance(npoints, bool)
+        or npoints < 2
+    ):
+        raise ValueError("npoints must be at least 2")
+    if qpath is None:
+        path = dimensional_band_path(
+            structure,
+            npoints=npoints,
+            min_vacuum=min_vacuum,
+            path_mode=path_mode,
+            symprec=symprec,
+        )
+        qpoints, labels, connections = _phonopy_path_from_band_path(
+            path, npoints=npoints
+        )
+        return qpoints, labels, connections, band_path_report(path)
+    if not isinstance(qpath, list) or not qpath:
+        raise ValueError("qpath must be a non-empty list")
+    if not isinstance(high_symm_points, dict) or not high_symm_points:
+        raise ValueError("high_symm_points must be a non-empty object")
+
+    if all(isinstance(item, str) for item in qpath):
+        paths = [qpath]
+    elif all(
+        isinstance(item, list) and item and all(isinstance(point, str) for point in item)
+        for item in qpath
+    ):
+        paths = qpath
+    else:
+        raise ValueError("qpath must be a list of labels or a list of label lists")
+
+    points = {}
+    for label, coordinates in high_symm_points.items():
+        values = np.asarray(coordinates, dtype=float)
+        if values.shape != (3,) or not np.all(np.isfinite(values)):
+            raise ValueError(
+                f"high-symmetry point {label!r} must contain three finite coordinates"
+            )
+        points[label] = values.tolist()
+
+    band_paths = []
+    labels = []
+    point_entries = []
+    seen_labels = set()
+    segments = []
+    for path_labels in paths:
+        converted = []
+        for index, label in enumerate(path_labels):
+            if label not in points:
+                raise ValueError(f"qpath label {label!r} is missing from high_symm_points")
+            converted.append(points[label])
+            labels.append(_phonopy_label(label))
+            text_label = str(label)
+            if text_label not in seen_labels:
+                seen_labels.add(text_label)
+                point_entries.append(
+                    {"label": text_label, "coordinate": points[label]}
+                )
+            if index:
+                segments.append([str(path_labels[index - 1]), text_label])
+        band_paths.append(converted)
+
+    from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
+
+    qpoints, connections = get_band_qpoints_and_path_connections(
+        band_paths, npoints=npoints
+    )
+    description = {
+        "high_symmetry_points": point_entries,
+        "path": " | ".join(
+            " -> ".join(str(label) for label in path_labels)
+            for path_labels in paths
+        ),
+        "path_chains": [
+            [str(label) for label in path_labels] for path_labels in paths
+        ],
+        "segments": segments,
+        "path_method": "custom",
+        "dimensionality": None,
+        "dimensionality_label": "custom path",
+        "periodic_directions": [],
+    }
+    return qpoints, labels, connections, description
 
 
 def band_path(
@@ -739,60 +852,14 @@ def band_path(
         ValueError: When the path is incomplete, malformed, or cannot be built
             for the dimensionality of the structure.
     """
-    if (
-        not isinstance(npoints, int)
-        or isinstance(npoints, bool)
-        or npoints < 2
-    ):
-        raise ValueError("npoints must be at least 2")
-    if qpath is None:
-        path = dimensional_band_path(
-            structure,
-            npoints=npoints,
-            min_vacuum=min_vacuum,
-            path_mode=path_mode,
-            symprec=symprec,
-        )
-        return _phonopy_path_from_band_path(path, npoints=npoints)
-    if not isinstance(qpath, list) or not qpath:
-        raise ValueError("qpath must be a non-empty list")
-    if not isinstance(high_symm_points, dict) or not high_symm_points:
-        raise ValueError("high_symm_points must be a non-empty object")
-
-    if all(isinstance(item, str) for item in qpath):
-        paths = [qpath]
-    elif all(
-        isinstance(item, list) and item and all(isinstance(point, str) for point in item)
-        for item in qpath
-    ):
-        paths = qpath
-    else:
-        raise ValueError("qpath must be a list of labels or a list of label lists")
-
-    points = {}
-    for label, coordinates in high_symm_points.items():
-        values = np.asarray(coordinates, dtype=float)
-        if values.shape != (3,) or not np.all(np.isfinite(values)):
-            raise ValueError(
-                f"high-symmetry point {label!r} must contain three finite coordinates"
-            )
-        points[label] = values.tolist()
-
-    band_paths = []
-    labels = []
-    for path in paths:
-        converted = []
-        for label in path:
-            if label not in points:
-                raise ValueError(f"qpath label {label!r} is missing from high_symm_points")
-            converted.append(points[label])
-            labels.append(_phonopy_label(label))
-        band_paths.append(converted)
-
-    from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
-
-    qpoints, connections = get_band_qpoints_and_path_connections(
-        band_paths, npoints=npoints
+    qpoints, labels, connections, _ = band_path_details(
+        structure,
+        qpath=qpath,
+        high_symm_points=high_symm_points,
+        npoints=npoints,
+        min_vacuum=min_vacuum,
+        path_mode=path_mode,
+        symprec=symprec,
     )
     return qpoints, labels, connections
 

@@ -12,6 +12,7 @@ from abacustools.commands.workflow.phonon import prepare
 from abacustools.data.phonon import (
     automatic_supercell,
     band_path,
+    band_path_details,
     initialize_phonopy,
     phonopy_supercell_structure,
     validate_mesh,
@@ -216,6 +217,38 @@ H
             band_path(slab, npoints=5, path_mode="bogus")
         with self.assertRaisesRegex(ValueError, "min_vacuum"):
             band_path(slab, npoints=5, min_vacuum=0.0)
+
+    def test_band_path_details_describe_the_selected_path(self) -> None:
+        from abacustools.io.stru import AbacusATOM, AbacusSTRU
+
+        slab = AbacusSTRU(
+            cell=[[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 20.0]],
+            atoms=[AbacusATOM(label="Si", element="Si", coord=(0.0, 0.0, 0.0))],
+            metadata={"atom_type": "cartesian"},
+        )
+
+        _, _, _, description = band_path_details(slab, npoints=5)
+
+        self.assertEqual(description["path"], "G -> X -> M -> G")
+        self.assertEqual(description["path_method"], "2D square")
+        self.assertEqual(description["dimensionality"], "slab")
+        self.assertEqual(
+            description["high_symmetry_points"],
+            [
+                {"label": "G", "coordinate": [0.0, 0.0, 0.0]},
+                {"label": "X", "coordinate": [0.5, 0.0, 0.0]},
+                {"label": "M", "coordinate": [0.5, 0.5, 0.0]},
+            ],
+        )
+
+        _, _, _, custom = band_path_details(
+            slab,
+            qpath=["G", "X"],
+            high_symm_points={"G": [0.0, 0.0, 0.0], "X": [0.5, 0.0, 0.0]},
+            npoints=5,
+        )
+        self.assertEqual(custom["path"], "G -> X")
+        self.assertEqual(custom["path_method"], "custom")
 
     def test_supercell_structure_follows_phonopy_atom_order(self) -> None:
         import numpy as np

@@ -137,6 +137,11 @@ def test_prepare_uses_a_two_dimensional_path(tmp_path: Path, capsys) -> None:
     assert main(["workflow", "band", "prepare", "-j", str(job), "--npoints", "3"]) == 0
     stdout = capsys.readouterr().out
     assert "2D slab" in stdout
+    assert "high-symmetry points (fractional):" in stdout
+    assert "G: (0.000000, 0.000000, 0.000000)" in stdout
+    assert "M: (0.500000, 0.000000, 0.000000)" in stdout
+    assert "K: (0.333333, 0.333333, 0.000000)" in stdout
+    assert "k-point path: G -> M -> K -> G" in stdout
 
     manifest = json.loads((job / "workflow_band.json").read_text(encoding="utf-8"))
     assert manifest["dimensionality"] == "slab"

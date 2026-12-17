@@ -120,7 +120,9 @@ the dimensionality of the structure as in `file kpt --path`: seekpath for a 3D
 bulk, the in-plane path of the 2D lattice for a slab with the vacuum direction
 at `k = 0`, and the periodic axis for a 1D wire. `--min-vacuum` and
 `--path-mode auto|bulk|slab|wire` control that choice, and the workflow manifest
-records the dimensionality and the method that produced the path. The postprocess stage
+records the dimensionality and the method that produced the path. The prepare
+stage prints the found high-symmetry points in fractional coordinates and the
+selected k-point path. The postprocess stage
 reports the band gap with its VBM and CBM, writes `band_results.json` next to
 the workflow manifest, and plots the bands to `band.png`.
 
@@ -366,7 +368,9 @@ axis; a zero-dimensional structure has no band path and is rejected.
 `--path-mode auto|bulk|slab|wire` forces one dimensionality and `--min-vacuum`
 sets the empty span in Angstrom that counts as vacuum (5 by default). Custom
 paths can be passed as JSON with `--qpath` and `--high-symm-points`; that
-overrides the automatic path.
+overrides the automatic path. When no custom path is given, the postprocess
+stage prints the found high-symmetry points in fractional coordinates and the
+selected q-point path.
 
 By default the fitted force constants are symmetrized with Phonopy's
 translation and permutation symmetrization. `--symmetrize-backend hiphive`

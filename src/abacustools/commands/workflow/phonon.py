@@ -17,7 +17,7 @@ from abacustools.core.constant import (
 )
 from abacustools.data.phonon import (
     automatic_supercell,
-    band_path,
+    band_path_details,
     displacement_task,
     initialize_phonopy,
     jsonable,
@@ -42,7 +42,7 @@ from .common import (
     write_abacus_job,
     write_manifest,
 )
-from abacustools.core.render import cli_output
+from abacustools.core.render import cli_output, cli_path_summary
 
 
 _TASK_PREFIX = "disp-"
@@ -1110,7 +1110,7 @@ def postprocess(args: argparse.Namespace) -> int:
     frequencies = np.asarray(
         phonon.run_qpoints(commensurate_points).frequencies, dtype=float
     )
-    band_paths, labels, connections = band_path(
+    band_paths, labels, connections, path_description = band_path_details(
         structure,
         qpath=qpath,
         high_symm_points=high_symm_points,
@@ -1207,6 +1207,8 @@ def postprocess(args: argparse.Namespace) -> int:
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
     cli_output(f"  job: {job}")
+    if qpath is None:
+        cli_path_summary(path_description, path_label="q-point path")
     if symmetrization["backend"] == "hiphive":
         cli_output(
             f"  force-constant symmetrization: hiphive "

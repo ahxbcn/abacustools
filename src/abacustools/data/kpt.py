@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Sequence, Tuple
+from typing import Any, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -334,6 +334,106 @@ class BandPath:
     def points(self) -> int:
         """Return the number of k-points the path samples."""
         return int(sum(int(node[3]) for node in self.nodes))
+
+
+def segment_chains(
+    segments: Sequence[Sequence[str]],
+    point_coords: Optional[Mapping[str, Sequence[float]]] = None,
+) -> list[list[str]]:
+    """Group connected high-symmetry segments into continuous chains.
+
+    Args:
+        segments: Pairs of high-symmetry labels, one pair per path segment.
+        point_coords: Optional fractional coordinates used to verify that two
+            consecutive segments share the same endpoint.
+
+    Returns:
+        One list of high-symmetry labels per continuous chain.  A disconnected
+        segment starts a new chain.
+    """
+    normalized = [[str(segment[0]), str(segment[1])] for segment in segments]
+    if not normalized:
+        return []
+    chains = [[normalized[0][0], normalized[0][1]]]
+    for index in range(1, len(normalized)):
+        start, end = normalized[index]
+        previous_end = normalized[index - 1][1]
+        if point_coords and previous_end in point_coords and start in point_coords:
+            connected = bool(
+                np.allclose(
+                    np.asarray(point_coords[previous_end], dtype=float),
+                    np.asarray(point_coords[start], dtype=float),
+                    rtol=0.0,
+                    atol=1e-10,
+                )
+            )
+        else:
+            connected = previous_end == start
+        if connected:
+            chains[-1].append(end)
+        else:
+            chains.append([start, end])
+    return chains
+
+
+def high_symmetry_points(
+    segments: Sequence[Sequence[str]],
+    point_coords: Mapping[str, Sequence[float]],
+) -> list[dict[str, Any]]:
+    """Return the high-symmetry points in the order the path visits them.
+
+    Args:
+        segments: High-symmetry segment pairs.
+        point_coords: Mapping from label to fractional coordinates.
+
+    Returns:
+        A list of ``{"label": ..., "coordinate": [...]}`` entries in path
+        order, containing the points the selected segments use.
+    """
+    labels: list[str] = []
+    seen: set[str] = set()
+    for segment in segments:
+        for label in segment:
+            text = str(label)
+            if text not in seen:
+                seen.add(text)
+                labels.append(text)
+    return [
+        {
+            "label": label,
+            "coordinate": [float(value) for value in point_coords[label]]
+            if label in point_coords
+            else [],
+        }
+        for label in labels
+    ]
+
+
+def band_path_report(path: BandPath) -> dict[str, Any]:
+    """Return a JSON-compatible description of a chosen band path.
+
+    Args:
+        path: Band path to describe.
+
+    Returns:
+        Dict with the high-symmetry points, a printable path string, the path
+        chains, the segments and the dimensionality metadata.
+    """
+    coords = path.point_coords or {
+        str(node[4]): [float(value) for value in node[:3]]
+        for node in path.nodes
+    }
+    chains = segment_chains(path.segments, coords)
+    return {
+        "high_symmetry_points": high_symmetry_points(path.segments, coords),
+        "path": " | ".join(" -> ".join(chain) for chain in chains),
+        "path_chains": chains,
+        "segments": [[str(start), str(end)] for start, end in path.segments],
+        "path_method": path.method,
+        "dimensionality": path.dimensionality,
+        "dimensionality_label": path.label,
+        "periodic_directions": list(path.periodic_directions),
+    }
 
 
 def _three_dimensional_path(

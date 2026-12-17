@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from abacustools.core.job import read_job_structure
-from abacustools.data.kpt import band_path, mesh_from_job
+from abacustools.data.kpt import band_path, band_path_report, mesh_from_job
 from abacustools.io.abacus import ReadInput, WriteKpt
 
 from .common import (
@@ -27,7 +27,7 @@ from .common import (
     write_abacus_job,
     write_manifest,
 )
-from abacustools.core.render import cli_output
+from abacustools.core.render import cli_output, cli_path_summary
 
 
 SCF_DIRECTORY = "band_scf"
@@ -132,6 +132,7 @@ def prepare(args: argparse.Namespace) -> int:
         path_mode=args.path_mode,
     )
     nodes, segments = path.nodes, path.segments
+    path_description = band_path_report(path)
 
     scf_inputs = _band_inputs(inputs, calculation="scf", suffix=SCF_SUFFIX)
     scf_inputs["out_chg"] = 1
@@ -185,7 +186,7 @@ def prepare(args: argparse.Namespace) -> int:
     cli_output(f"  atoms: {structure.natoms}")
     cli_output(f"  scf mesh: {' '.join(str(int(value)) for value in mesh_values[:3])} ({mesh_model})")
     cli_output(f"  dimensionality: {path.label}, {path.method}")
-    cli_output(f"  path: {' -> '.join(labels)}")
+    cli_path_summary(path_description, path_label="k-point path")
     cli_output(f"  points per segment: {args.npoints}")
     cli_output(f"  prepared: {job / SCF_DIRECTORY} (scf)")
     cli_output(f"  prepared: {job / NSCF_DIRECTORY} (nscf, out_band=1)")
