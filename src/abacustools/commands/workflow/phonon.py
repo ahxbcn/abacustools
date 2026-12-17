@@ -24,6 +24,7 @@ from abacustools.data.phonon import (
     moved_mode_indices,
     phonopy_supercell_structure,
     read_forces,
+    symmetrize_force_constants,
     validate_mesh,
     validate_positive_float,
     validate_supercell,
@@ -182,8 +183,25 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
         "--symprec",
         type=float,
         default=1e-5,
-        help="Symmetry tolerance in Angstrom for the Gamma point mode "
-        "representation and automatic q-point path, default: 1e-05.",
+        help="Symmetry tolerance in Angstrom for Phonopy, the force-constant "
+        "symmetrizer, the Gamma point mode representation and the automatic "
+        "q-point path, default: 1e-05.",
+    )
+    parser.add_argument(
+        "--symmetrize-backend",
+        choices=("phonopy", "hiphive"),
+        default="phonopy",
+        help="Force-constant symmetrization backend: Phonopy (translation and "
+        "permutation) or hiphive (crystal-symmetry projection), default: phonopy.",
+    )
+    parser.add_argument(
+        "--hiphive-cutoff",
+        type=float,
+        default=None,
+        metavar="ANGSTROM",
+        help="Maximum pair distance for hiphive's cluster space. Only used with "
+        "--symmetrize-backend hiphive; defaults to 45%% of the shortest supercell "
+        "interplanar spacing.",
     )
     parser.add_argument(
         "--bec-results",
@@ -965,6 +983,8 @@ def postprocess(args: argparse.Namespace) -> int:
     )
     symprec = float(getattr(args, "symprec", 1e-5))
     validate_positive_float(symprec, "symprec")
+    symmetrize_backend = str(getattr(args, "symmetrize_backend", "phonopy"))
+    hiphive_cutoff = getattr(args, "hiphive_cutoff", None)
     pdos = bool(getattr(args, "pdos", False))
     debye = bool(getattr(args, "debye", False))
     irreps = bool(getattr(args, "irreps", False))
@@ -989,7 +1009,7 @@ def postprocess(args: argparse.Namespace) -> int:
         raise RuntimeError("phonon workflow manifest has invalid tasks")
     read_manifest(job, "phonon", tasks)
 
-    phonon = initialize_phonopy(structure, manifest_supercell)
+    phonon = initialize_phonopy(structure, manifest_supercell, symprec=symprec)
     displacements = workflow_displacements(phonon, manifest)
     entries = [
         {
@@ -1028,7 +1048,12 @@ def postprocess(args: argparse.Namespace) -> int:
 
     phonon.forces = forces
     phonon.produce_force_constants()
-    phonon.symmetrize_force_constants()
+    symmetrization = symmetrize_force_constants(
+        phonon,
+        backend=symmetrize_backend,
+        symprec=symprec,
+        hiphive_cutoff=hiphive_cutoff,
+    )
     nac = _nac_parameters(args, structure)
     nac_direction = None
     if nac is not None:
@@ -1129,6 +1154,7 @@ def postprocess(args: argparse.Namespace) -> int:
         "mesh": mesh,
         "displacement_stepsize": displacement_stepsize,
         "displacements": entries,
+        "symmetrization": symmetrization,
         "non_analytical_correction": result_nac,
         "temperature": float(args.temperature),
         "thermal_properties": thermal,
@@ -1181,6 +1207,14 @@ def postprocess(args: argparse.Namespace) -> int:
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
     cli_output(f"  job: {job}")
+    if symmetrization["backend"] == "hiphive":
+        cli_output(
+            f"  force-constant symmetrization: hiphive "
+            f"({symmetrization['spacegroup']}, cutoff "
+            f"{symmetrization['cutoff_angstrom']:.4f} Angstrom)"
+        )
+    else:
+        cli_output("  force-constant symmetrization: phonopy")
     # The thermal properties are reported in eV and eV/K per cell.
     cli_output(
         f"  max frequency: {max_frequency:.8f} THz "

@@ -133,7 +133,12 @@ def phonopy_atoms(structure: AbacusSTRU):
     )
 
 
-def initialize_phonopy(structure: AbacusSTRU, supercell: Sequence[int]):
+def initialize_phonopy(
+    structure: AbacusSTRU,
+    supercell: Sequence[int],
+    *,
+    symprec: float = 1e-5,
+):
     """Return a Phonopy object for a diagonal supercell.
 
     ``primitive_matrix="P"`` pins the primitive cell to the reference cell.
@@ -144,17 +149,192 @@ def initialize_phonopy(structure: AbacusSTRU, supercell: Sequence[int]):
     Args:
         structure: Reference cell of the calculation.
         supercell: Diagonal supercell repetitions.
+        symprec: Symmetry tolerance in Angstrom handed to Phonopy's symmetry
+            search.
 
     Returns:
         The Phonopy object, without force constants.
     """
     from phonopy import Phonopy
 
+    tolerance = validate_positive_float(symprec, "symprec")
     return Phonopy(
         phonopy_atoms(structure),
         supercell_matrix=np.diag([int(value) for value in supercell]),
         primitive_matrix="P",
+        symprec=tolerance,
     )
+
+
+def _load_hiphive():
+    """Import hiphive lazily with an actionable error for the optional extra."""
+    try:
+        import hiphive
+    except ImportError as error:
+        raise ImportError(
+            "the hiphive force-constant symmetrizer needs the optional "
+            "'hiphive' package; install it with "
+            "'pip install abacustools[hiphive]'"
+        ) from error
+    return hiphive
+
+
+def _phonopy_atoms_to_ase(atoms):
+    """Convert a Phonopy atoms or cell object to ``ase.Atoms``."""
+    from ase import Atoms
+
+    return Atoms(
+        symbols=list(atoms.symbols),
+        positions=np.asarray(atoms.positions, dtype=float),
+        cell=np.asarray(atoms.cell, dtype=float),
+        pbc=True,
+    )
+
+
+def _hiphive_min_interplanar_spacing(supercell) -> float:
+    """Return the smallest interplanar spacing of a supercell in Angstrom."""
+    cell = np.asarray(supercell.cell, dtype=float)
+    if cell.shape != (3, 3) or not np.all(np.isfinite(cell)):
+        raise ValueError("phonon supercell has an invalid cell")
+    try:
+        reciprocal = np.linalg.inv(cell).T
+    except np.linalg.LinAlgError as error:
+        raise ValueError("phonon supercell has a singular cell") from error
+    norms = np.linalg.norm(reciprocal, axis=1)
+    if not np.all(np.isfinite(norms)) or np.any(norms <= 0.0):
+        raise ValueError("phonon supercell has an invalid reciprocal cell")
+    return float(np.min(1.0 / norms))
+
+
+def symmetrize_force_constants(
+    phonon,
+    *,
+    backend: str = "phonopy",
+    symprec: float = 1e-5,
+    hiphive_cutoff: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Symmetrize a Phonopy object's force constants with the chosen backend.
+
+    The ``phonopy`` backend applies Phonopy's usual translational and
+    permutation symmetrization.  The ``hiphive`` backend projects all force
+    constant components onto a symmetry-adapted basis built from the crystal
+    space group and the acoustic sum rules.
+
+    Args:
+        phonon: Phonopy object whose force constants have been produced.
+        backend: ``"phonopy"`` or ``"hiphive"``.
+        symprec: Symmetry tolerance in Angstrom.
+        hiphive_cutoff: Maximum pair distance in Angstrom for the hiphive
+            cluster space.  When omitted, 45% of the shortest supercell
+            interplanar spacing is used.
+
+    Returns:
+        A JSON-compatible report describing the applied symmetrization.
+
+    Raises:
+        ValueError: When the backend is unknown, the tolerance is invalid, or
+            the hiphive cutoff does not fit the supercell.
+        ImportError: When hiphive is requested but not installed.
+        RuntimeError: When the Phonopy object has no full force constants, or
+            hiphive cannot construct a model for the requested cutoff.
+    """
+    normalized = str(backend).lower()
+    if normalized not in {"phonopy", "hiphive"}:
+        raise ValueError(
+            "force-constant symmetry backend must be 'phonopy' or 'hiphive', "
+            f"got {backend!r}"
+        )
+    tolerance = validate_positive_float(symprec, "symprec")
+    if normalized == "phonopy":
+        phonon.symmetrize_force_constants()
+        return {"backend": "phonopy", "symprec": tolerance}
+
+    force_constants = phonon.force_constants
+    if force_constants is None:
+        raise RuntimeError(
+            "force constants must be produced before hiphive symmetrization"
+        )
+    values = np.asarray(force_constants, dtype=float)
+    natoms = len(phonon.supercell)
+    expected_shape = (natoms, natoms, 3, 3)
+    if values.shape != expected_shape or not np.all(np.isfinite(values)):
+        raise RuntimeError(
+            "hiphive symmetrization needs full, finite force constants with "
+            f"shape {expected_shape}, got {values.shape}"
+        )
+
+    _load_hiphive()
+    from hiphive import ClusterSpace, ForceConstantPotential
+    from hiphive.force_constant_model import ForceConstantModel
+
+    min_spacing = _hiphive_min_interplanar_spacing(phonon.supercell)
+    if hiphive_cutoff is None:
+        cutoff = 0.45 * min_spacing
+    else:
+        cutoff = validate_positive_float(hiphive_cutoff, "hiphive_cutoff")
+    half_spacing = 0.5 * min_spacing
+    if cutoff >= half_spacing:
+        raise ValueError(
+            f"hiphive cutoff {cutoff:g} Angstrom must be smaller than half the "
+            f"shortest supercell interplanar spacing ({half_spacing:g} "
+            "Angstrom); increase the supercell or use --hiphive-cutoff"
+        )
+
+    primitive = _phonopy_atoms_to_ase(phonon.primitive)
+    supercell = _phonopy_atoms_to_ase(phonon.supercell)
+
+    import logging
+
+    logger = logging.getLogger("hiphive")
+    previous_level = logger.level
+    logger.setLevel(logging.WARNING)
+    try:
+        try:
+            cluster_space = ClusterSpace(
+                primitive,
+                [cutoff],
+                symprec=tolerance,
+                acoustic_sum_rules=True,
+            )
+            model = ForceConstantModel(supercell, cluster_space)
+        except Exception as error:
+            raise RuntimeError(
+                f"hiphive could not construct a symmetry model with cutoff "
+                f"{cutoff:g} Angstrom; increase the supercell or choose a "
+                f"different --hiphive-cutoff: {error}"
+            ) from error
+
+        # ForceConstantModel.get_fit_matrix(u) returns the linear map from
+        # symmetry-adapted parameters to the forces for displacement u.  For
+        # the displacement basis e_r, F = M_r p = -K[r, :], where K is the
+        # ASE-format force-constant matrix.  Stacking the maps and solving for
+        # all force-constant components projects the full tensor onto the
+        # cluster-space basis without choosing one representative cluster.
+        matrices = []
+        for index in range(3 * natoms):
+            displacement = np.zeros((natoms, 3), dtype=float)
+            displacement.flat[index] = 1.0
+            matrices.append(model.get_fit_matrix(displacement))
+        design = np.vstack(matrices)
+        harmonic = values.transpose(0, 2, 1, 3).reshape(3 * natoms, 3 * natoms)
+        parameters = np.linalg.lstsq(design, -harmonic.ravel(), rcond=None)[0]
+        potential = ForceConstantPotential(cluster_space, parameters)
+        symmetrized = potential.get_force_constants(supercell)
+        result = np.asarray(
+            symmetrized.get_fc_array(order=2, format="phonopy"), dtype=float
+        )
+    finally:
+        logger.setLevel(previous_level)
+
+    phonon.force_constants = result
+    return {
+        "backend": "hiphive",
+        "symprec": tolerance,
+        "cutoff_angstrom": cutoff,
+        "spacegroup": str(cluster_space.spacegroup),
+        "n_parameters": int(cluster_space.n_dofs),
+        "acoustic_sum_rules": True,
+    }
 
 
 def phonopy_supercell_structure(structure: AbacusSTRU, phonopy_supercell) -> AbacusSTRU:
@@ -622,6 +802,9 @@ def load_workflow_phonon(
     *,
     version: str = "",
     symmetrize: bool = True,
+    symmetrize_backend: str = "phonopy",
+    symprec: float = 1e-5,
+    hiphive_cutoff: Optional[float] = None,
     nac_params: Optional[Dict[str, Any]] = None,
     manifest_name: str = "workflow_phonon.json",
 ):
@@ -636,6 +819,10 @@ def load_workflow_phonon(
         job: Directory of a phonon workflow whose displacements are finished.
         version: ABACUS version hint for the running-log profiler.
         symmetrize: Whether to symmetrize the force constants.
+        symmetrize_backend: Force-constant symmetrization backend, either
+            ``"phonopy"`` or ``"hiphive"``.
+        symprec: Symmetry tolerance in Angstrom.
+        hiphive_cutoff: Maximum pair distance for the hiphive cluster space.
         nac_params: Non-analytical correction parameters for the dynamical
             matrix, in phonopy's format.
         manifest_name: Name of the preparation manifest to read.
@@ -664,7 +851,7 @@ def load_workflow_phonon(
     if not isinstance(supercell, list) or len(supercell) != 3:
         raise RuntimeError(f"invalid supercell in {manifest_file}")
 
-    phonon = initialize_phonopy(structure, supercell)
+    phonon = initialize_phonopy(structure, supercell, symprec=symprec)
     displacements = workflow_displacements(phonon, manifest)
     phonon.dataset = {
         "natom": len(phonon.supercell),
@@ -679,7 +866,12 @@ def load_workflow_phonon(
     ]
     phonon.produce_force_constants()
     if symmetrize:
-        phonon.symmetrize_force_constants()
+        symmetrize_force_constants(
+            phonon,
+            backend=symmetrize_backend,
+            symprec=symprec,
+            hiphive_cutoff=hiphive_cutoff,
+        )
     if nac_params is not None:
         phonon.nac_params = nac_params
     return phonon

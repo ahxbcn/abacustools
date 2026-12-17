@@ -53,6 +53,11 @@ mp = ["mp-api"]
 # the pymatgen of an environment that already has a newer one.
 baderkit = ["baderkit"]
 
+# Crystal-symmetry projection of force constants in `abacustools workflow
+# phonon --symmetrize-backend hiphive`. hiphive is imported lazily only when
+# that backend is selected.
+hiphive = ["hiphive"]
+
 # Electronic dielectric tensor of `abacustools workflow dielectric`, which
 # evaluates a Kubo-Greenwood sum over the ABACUS LCAO matrices. pyatb is
 # imported lazily and parallelises through mpi4py, so an MPI runtime from the

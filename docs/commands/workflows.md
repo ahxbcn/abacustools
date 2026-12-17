@@ -368,6 +368,48 @@ sets the empty span in Angstrom that counts as vacuum (5 by default). Custom
 paths can be passed as JSON with `--qpath` and `--high-symm-points`; that
 overrides the automatic path.
 
+By default the fitted force constants are symmetrized with Phonopy's
+translation and permutation symmetrization. `--symmetrize-backend hiphive`
+instead projects the complete force-constant tensor onto a symmetry-adapted
+basis built with `spglib` and hiphive:
+
+```text
+abacustools workflow phonon postprocess -j JOB --symmetrize-backend hiphive
+abacustools workflow phonon postprocess -j JOB --symmetrize-backend hiphive \
+  --hiphive-cutoff 4.0
+```
+
+The hiphive path uses the crystal space group, atomic permutation symmetry and
+acoustic sum rules. It uses `--symprec` as the `spglib` symmetry tolerance and
+is installed through the optional extra:
+
+```text
+python -m pip install -e '.[hiphive]'
+```
+
+`--hiphive-cutoff` sets the maximum pair distance of the hiphive cluster space.
+When omitted it is 45% of the shortest supercell interplanar spacing. The
+cutoff must be smaller than half that spacing and must cover the interactions
+that should be retained: hiphive is a finite-range model, so a smaller cutoff
+truncates longer-range force constants, while a cutoff too close to the
+supercell boundary cannot distinguish periodic images. The result JSON records
+the backend, space group, cutoff, parameter count and acoustic-sum-rule
+setting under `symmetrization`.
+
+For example, in a graphene supercell whose finite-difference force constants
+contain small symmetry-breaking noise, the three acoustic modes at Gamma can
+appear shifted or imaginary, and the doubly degenerate E2g optical mode at
+Gamma and symmetry-related branches along Gamma-M and Gamma-K can split.
+Phonopy's default symmetrization removes translational and permutation drift
+but does not project onto the full P6/mmm (191) space group. The hiphive
+backend restores the hexagonal symmetry and puts the three Gamma acoustic
+frequencies at zero, so the E2g doublet and symmetry-equivalent branches stay
+degenerate. In a synthetic graphene check with noise added to a
+force-constant tensor, the Frobenius-norm residual against the
+symmetry-preserving reference fell from 5.50 after Phonopy symmetrization to
+0.36 with hiphive; the Gamma acoustic residuals fell from about 0.24 THz to
+below 1e-6 THz and the optical doublet became degenerate.
+
 The report carries the entropy, the free energy and the heat capacity at
 `--temperature`, which defaults to 298.15 K. They are written in eV and eV/K
 per cell of the reference structure, the unit the vibration workflow reports

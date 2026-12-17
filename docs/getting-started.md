@@ -21,6 +21,7 @@ extras declared in `pyproject.toml`:
 ```bash
 python -m pip install -e '.[mp]'
 python -m pip install -e '.[baderkit]'
+python -m pip install -e '.[hiphive]'
 python -m pip install -e '.[pyatb]'
 ```
 
