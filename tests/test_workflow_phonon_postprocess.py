@@ -46,27 +46,33 @@ def analytic_frequency(k: float, m: float) -> float:
     return angular / (2.0 * math.pi) / 1.0e12
 
 
-def _reference_stru(symbols, scaled_positions, cell: float, masses: dict) -> str:
+def _reference_stru(symbols, scaled_positions, cell, masses: dict) -> str:
     """Return the STRU text of the reference cell.
 
     Args:
         symbols: Element symbols of the reference cell.
         scaled_positions: Fractional positions of the reference cell.
-        cell: Edge of the cubic cell in Angstrom.
+        cell: Edge of the cubic cell or a 3x3 lattice matrix in Angstrom.
         masses: Element symbol to mass.
 
     Returns:
         The ``STRU`` text the source job would hold.
     """
+    cell_matrix = (
+        np.eye(3, dtype=float) * float(cell)
+        if np.isscalar(cell)
+        else np.asarray(cell, dtype=float)
+    )
+    if cell_matrix.shape != (3, 3):
+        raise ValueError("cell must be a scalar or a 3x3 matrix")
     header = "\n".join(f"{symbol} {mass}" for symbol, mass in masses.items())
     vectors = "\n".join(
-        " ".join(f"{cell if row == column else 0.0:.10f}" for column in range(3))
-        for row in range(3)
+        " ".join(f"{value:.10f}" for value in row) for row in cell_matrix
     )
     blocks = []
     for symbol in dict.fromkeys(symbols):
         rows = [
-            (np.asarray(position, dtype=float) * cell).tolist()
+            (np.asarray(position, dtype=float) @ cell_matrix).tolist()
             for site, position in zip(symbols, scaled_positions)
             if site == symbol
         ]
@@ -166,7 +172,7 @@ def _build_synthetic_phonon_job(
     *,
     symbols: list[str] | None = None,
     scaled_positions: list[list[float]] | None = None,
-    cell: float = 5.64,
+    cell: float | np.ndarray = 5.64,
     supercell: list[int] | None = None,
     force_constant: float = 10.0,
     displacement: float = 0.01,
@@ -187,7 +193,7 @@ def _build_synthetic_phonon_job(
         job: Directory of the workflow.
         symbols: Element symbols of the reference cell.
         scaled_positions: Fractional positions of the reference cell.
-        cell: Edge of the cubic cell in Angstrom.
+        cell: Edge of the cubic cell or a 3x3 lattice matrix in Angstrom.
         supercell: Supercell repetitions; a single repetition when omitted.
         force_constant: Spring constant in eV/Angstrom^2.
         displacement: Displacement distance in Angstrom.
@@ -201,8 +207,15 @@ def _build_synthetic_phonon_job(
     symbols = symbols or ["H"]
     scaled_positions = scaled_positions or [[0.0, 0.0, 0.0]]
     supercell = supercell or [1, 1, 1]
+    cell_matrix = (
+        np.eye(3, dtype=float) * float(cell)
+        if np.isscalar(cell)
+        else np.asarray(cell, dtype=float)
+    )
+    if cell_matrix.shape != (3, 3):
+        raise ValueError("cell must be a scalar or a 3x3 matrix")
     atoms = PhonopyAtoms(
-        symbols=symbols, cell=np.eye(3) * cell, scaled_positions=scaled_positions
+        symbols=symbols, cell=cell_matrix, scaled_positions=scaled_positions
     )
     species = {
         symbol: round(float(mass), 6)
@@ -267,6 +280,8 @@ def _postprocess_args(job: Path, **overrides) -> Namespace:
         npoints=11,
         qpath=None,
         high_symm_points=None,
+        path_mode="auto",
+        min_vacuum=5.0,
         output="phonon_results.json",
         plot="phonon_dispersion_dos.png",
         pdos=False,
@@ -640,6 +655,26 @@ def test_postprocess_accepts_a_custom_qpath(tmp_path: Path) -> None:
     report = _read_report(job)
     assert len(report["band_structure"]["distances"]) == 1
     assert np.shape(report["band_structure"]["frequencies"][0])[1] == 6
+
+
+def test_postprocess_uses_the_automatic_two_dimensional_qpath(tmp_path: Path) -> None:
+    job = tmp_path / "job"
+    _build_synthetic_phonon_job(
+        job,
+        cell=[[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 20.0]],
+        supercell=[2, 2, 1],
+    )
+
+    assert postprocess(_postprocess_args(job, mesh=[2, 2, 2], npoints=5)) == 0
+
+    qpoints = _read_report(job)["band_structure"]["qpoints"]
+    assert len(qpoints) == 3
+    assert all(np.asarray(segment).shape == (5, 3) for segment in qpoints)
+    assert all(
+        abs(float(point[2])) < 1e-12
+        for segment in qpoints
+        for point in segment
+    )
 
 
 def test_postprocess_reports_the_gamma_mode_degeneracy(tmp_path: Path) -> None:

@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 
+from abacustools.data.kpt import BandPath, band_path as dimensional_band_path
 from abacustools.io.stru import AbacusSTRU
 
 
@@ -457,17 +458,86 @@ def workflow_displacements(phonon, manifest: Dict[str, Any]) -> List[Dict[str, A
     return validated
 
 
+_SPECIAL_PHONOPY_LABELS = {
+    "SIGMA": r"$\Sigma$",
+    "DELTA": r"$\Delta$",
+    "LAMBDA": r"$\Lambda$",
+}
+
+
+def _phonopy_label(label: str) -> str:
+    """Format one high-symmetry label for a Phonopy band plot."""
+    if label.lower() in {"g", "gamma"}:
+        return r"$\Gamma$"
+    return _SPECIAL_PHONOPY_LABELS.get(label.upper(), label)
+
+
+def _phonopy_path_from_band_path(
+    path: BandPath,
+    *,
+    npoints: int,
+) -> tuple[list[np.ndarray], list[str], list[bool]]:
+    """Convert a dimensionality-aware band path to Phonopy inputs.
+
+    Seekpath may return several disconnected segments.  Phonopy represents
+    that with its ``path_connections`` flags, so consecutive segments are
+    grouped only when the end of one coincides with the start of the next.
+    """
+    coords = path.point_coords or {
+        str(node[4]): [float(value) for value in node[:3]]
+        for node in path.nodes
+    }
+    segments = [[str(start), str(end)] for start, end in path.segments]
+    if not segments:
+        raise ValueError("the band path has no high-symmetry segments")
+
+    chains: list[list[str]] = []
+    for index, (start, end) in enumerate(segments):
+        missing = start if start not in coords else end
+        if missing not in coords:
+            raise ValueError(f"the band path has no coordinates for label {missing!r}")
+        if index == 0:
+            chains.append([start, end])
+            continue
+        previous_end = segments[index - 1][1]
+        connected = np.allclose(
+            np.asarray(coords[previous_end], dtype=float),
+            np.asarray(coords[start], dtype=float),
+            rtol=0.0,
+            atol=1e-10,
+        )
+        if connected:
+            chains[-1].append(end)
+        else:
+            chains.append([start, end])
+
+    band_paths = [[coords[label] for label in chain] for chain in chains]
+    from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections
+
+    qpoints, connections = get_band_qpoints_and_path_connections(
+        band_paths, npoints=npoints
+    )
+    labels = [_phonopy_label(label) for chain in chains for label in chain]
+    return qpoints, labels, connections
+
+
 def band_path(
     structure: AbacusSTRU,
     *,
     qpath: Any = None,
     high_symm_points: Any = None,
     npoints: int = 101,
+    min_vacuum: float = 5.0,
+    path_mode: str = "auto",
+    symprec: float = 1e-5,
 ):
     """Return the band path of a structure as phonopy band q-points.
 
-    Without a ``qpath`` the path is the seekpath band path of the structure;
-    with one it is read from the label sequence and the label coordinates.
+    Without a ``qpath`` the path follows the dimensionality of the structure
+    exactly as :func:`abacustools.data.kpt.band_path` does: a bulk uses the
+    seekpath route, a slab samples its in-plane path with the vacuum direction
+    at ``q = 0``, and a wire samples its periodic axis.  With ``qpath`` it is
+    read from the label sequence and the label coordinates.
 
     Args:
         structure: Reference cell the path is built for.
@@ -475,26 +545,39 @@ def band_path(
         high_symm_points: Mapping from label to fractional coordinates, needed
             together with ``qpath``.
         npoints: Number of points of every segment.
+        min_vacuum: Empty span in Angstrom that counts as vacuum for the
+            automatic path.
+        path_mode: ``auto`` follows the detected dimensionality; ``bulk``,
+            ``slab`` or ``wire`` forces one.
+        symprec: Symmetry tolerance in Angstrom for the automatic path.
 
     Returns:
         The tuple ``(qpoints, labels, connections)`` phonopy's band structure
         takes, with ``qpoints`` a list of arrays.
 
     Raises:
-        ValueError: When a custom path is incomplete or malformed.
+        ValueError: When the path is incomplete, malformed, or cannot be built
+            for the dimensionality of the structure.
     """
+    if (
+        not isinstance(npoints, int)
+        or isinstance(npoints, bool)
+        or npoints < 2
+    ):
+        raise ValueError("npoints must be at least 2")
     if qpath is None:
-        from phonopy.phonon.band_structure import get_band_qpoints_by_seekpath
-
-        return get_band_qpoints_by_seekpath(
-            phonopy_atoms(structure), npoints=npoints, is_const_interval=True
+        path = dimensional_band_path(
+            structure,
+            npoints=npoints,
+            min_vacuum=min_vacuum,
+            path_mode=path_mode,
+            symprec=symprec,
         )
+        return _phonopy_path_from_band_path(path, npoints=npoints)
     if not isinstance(qpath, list) or not qpath:
         raise ValueError("qpath must be a non-empty list")
     if not isinstance(high_symm_points, dict) or not high_symm_points:
         raise ValueError("high_symm_points must be a non-empty object")
-    if not isinstance(npoints, int) or npoints < 2:
-        raise ValueError("npoints must be at least 2")
 
     if all(isinstance(item, str) for item in qpath):
         paths = [qpath]
@@ -523,7 +606,7 @@ def band_path(
             if label not in points:
                 raise ValueError(f"qpath label {label!r} is missing from high_symm_points")
             converted.append(points[label])
-            labels.append(r"$\Gamma$" if label.lower() in {"g", "gamma"} else label)
+            labels.append(_phonopy_label(label))
         band_paths.append(converted)
 
     from phonopy.phonon.band_structure import get_band_qpoints_and_path_connections

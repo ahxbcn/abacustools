@@ -10,7 +10,7 @@ line mode.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Sequence, Tuple
 
@@ -310,6 +310,11 @@ class BandPath:
         label: Human-readable dimensionality such as ``2D slab``.
         method: How the path was chosen, such as ``seekpath`` or ``2D rectangular``.
         periodic_directions: Lattice directions the path samples.
+        point_coords: Fractional coordinates of the labels used by the
+            segments.  ``nodes`` describe the line-mode KPT of the command
+            layer, while callers such as Phonopy need every segment endpoint
+            independently, including endpoints of disconnected seekpath
+            segments.
     """
 
     nodes: list[list[Any]]
@@ -318,6 +323,7 @@ class BandPath:
     label: str
     method: str
     periodic_directions: list[str]
+    point_coords: dict[str, list[float]] = field(default_factory=dict)
 
     @property
     def labels(self) -> list[str]:
@@ -338,7 +344,7 @@ def _three_dimensional_path(
     recipe: str,
     symprec: float,
     angle_tolerance: float,
-) -> tuple[list[list[Any]], list[list[str]]]:
+) -> tuple[list[list[Any]], list[list[str]], dict[str, list[float]]]:
     """Return the seekpath path of a bulk structure."""
     point_coords, segments = structure.get_kline(
         with_time_reversal=with_time_reversal,
@@ -360,7 +366,15 @@ def _three_dimensional_path(
     if len(nodes) < 2:
         raise ValueError("the seekpath band path has fewer than two nodes")
     nodes[-1][3] = 1
-    return nodes, [[start, end] for start, end in segments]
+    normalized_coords = {
+        str(label): [float(value) for value in coord]
+        for label, coord in point_coords.items()
+    }
+    return (
+        nodes,
+        [[start, end] for start, end in segments],
+        normalized_coords,
+    )
 
 
 def _two_dimensional_lattice(
@@ -477,9 +491,10 @@ def band_path(
     dimension = classify_dimensionality(structure, min_vacuum=min_vacuum)
     periodic = list(dimension["periodic_directions"])
     name = dimension["dimensionality"] if path_mode == "auto" else path_mode
+    point_coords: dict[str, list[float]]
 
     if name == "bulk":
-        nodes, segments = _three_dimensional_path(
+        nodes, segments, point_coords = _three_dimensional_path(
             structure,
             npoints=npoints,
             with_time_reversal=with_time_reversal,
@@ -501,6 +516,10 @@ def band_path(
             symprec=symprec,
             angle_tolerance=angle_tolerance,
         )
+        point_coords = {
+            str(node[4]): [float(value) for value in node[:3]]
+            for node in nodes
+        }
     elif name == "wire":
         if len(periodic) != 1:
             raise ValueError(
@@ -508,6 +527,10 @@ def band_path(
                 f"but the structure has {len(periodic)}"
             )
         nodes, segments, method = _one_dimensional_path(periodic, npoints)
+        point_coords = {
+            str(node[4]): [float(value) for value in node[:3]]
+            for node in nodes
+        }
     else:
         raise ValueError(
             f"a {DIMENSIONALITY_LABELS[name]} has no band path; its bands are flat, "
@@ -521,6 +544,7 @@ def band_path(
         label=DIMENSIONALITY_LABELS[name],
         method=method,
         periodic_directions=periodic,
+        point_coords=point_coords,
     )
 
 

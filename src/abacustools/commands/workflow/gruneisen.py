@@ -139,7 +139,7 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--qpath", type=_json_argument, default=None, metavar="JSON",
         help="Band path as a JSON list of high-symmetry labels, for the mode "
-             "parameter plot. Defaults to the seekpath path.",
+             "parameter plot. Defaults to the automatic dimensionality-based path.",
     )
     parser.add_argument(
         "--high-symm-points", type=_json_argument, default=None, metavar="JSON",

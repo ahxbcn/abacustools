@@ -148,6 +148,75 @@ H
         self.assertEqual(connections, [True, False])
         self.assertEqual(labels, [r"$\Gamma$", "X", r"$\Gamma$"])
 
+    def test_automatic_band_path_follows_dimensionality(self) -> None:
+        from abacustools.io.stru import AbacusATOM, AbacusSTRU
+
+        def structure(cell):
+            return AbacusSTRU(
+                cell=cell,
+                atoms=[AbacusATOM(label="Si", element="Si", coord=(0.0, 0.0, 0.0))],
+                metadata={"atom_type": "cartesian"},
+            )
+
+        bulk_paths, bulk_labels, bulk_connections = band_path(
+            structure([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]),
+            npoints=5,
+        )
+        self.assertGreater(len(bulk_paths), 0)
+        self.assertTrue(all(len(path) == 5 for path in bulk_paths))
+        self.assertEqual(bulk_labels[0], r"$\Gamma$")
+        self.assertEqual(len(bulk_connections), len(bulk_paths))
+        self.assertFalse(bulk_connections[-1])
+
+        slab_paths, slab_labels, slab_connections = band_path(
+            structure([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 20.0]]),
+            npoints=5,
+        )
+        self.assertEqual(len(slab_paths), 3)
+        self.assertEqual(
+            slab_labels, [r"$\Gamma$", "X", "M", r"$\Gamma$"]
+        )
+        self.assertEqual(slab_connections, [True, True, False])
+        self.assertTrue(
+            all(abs(float(point[2])) < 1e-12 for path in slab_paths for point in path)
+        )
+
+        wire_paths, wire_labels, wire_connections = band_path(
+            structure([[20.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 3.0]]),
+            npoints=5,
+        )
+        self.assertEqual(len(wire_paths), 1)
+        self.assertEqual(wire_labels, [r"$\Gamma$", "Z"])
+        self.assertEqual(wire_connections, [False])
+        self.assertTrue(
+            all(
+                abs(float(point[0])) < 1e-12 and abs(float(point[1])) < 1e-12
+                for point in wire_paths[0]
+            )
+        )
+        self.assertAlmostEqual(float(wire_paths[0][-1][2]), 0.5)
+
+        with self.assertRaisesRegex(ValueError, "no band path"):
+            band_path(
+                structure([[20.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 20.0]]),
+                npoints=5,
+            )
+
+    def test_automatic_band_path_honours_path_options(self) -> None:
+        from abacustools.io.stru import AbacusATOM, AbacusSTRU
+
+        slab = AbacusSTRU(
+            cell=[[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 20.0]],
+            atoms=[AbacusATOM(label="Si", element="Si", coord=(0.0, 0.0, 0.0))],
+            metadata={"atom_type": "cartesian"},
+        )
+        with self.assertRaisesRegex(ValueError, "exactly one periodic direction"):
+            band_path(slab, npoints=5, path_mode="wire")
+        with self.assertRaisesRegex(ValueError, "unknown path mode"):
+            band_path(slab, npoints=5, path_mode="bogus")
+        with self.assertRaisesRegex(ValueError, "min_vacuum"):
+            band_path(slab, npoints=5, min_vacuum=0.0)
+
     def test_supercell_structure_follows_phonopy_atom_order(self) -> None:
         import numpy as np
         from phonopy.structure.atoms import PhonopyAtoms

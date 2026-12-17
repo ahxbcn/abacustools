@@ -358,8 +358,15 @@ abacustools workflow phonon postprocess -j JOB
 
 Use `--supercell A B C` to set the supercell explicitly. Without it, the
 supercell is selected so each lattice vector is at least 10 Angstrom long.
-Custom paths can be passed as JSON with `--qpath` and
-`--high-symm-points`.
+Without a custom path, the q-point path follows the dimensionality of the
+reference cell exactly like `workflow band`: a 3D bulk uses the seekpath
+high-symmetry path, a 2D slab uses the in-plane path of its 2D Bravais lattice
+with the vacuum direction pinned to `q = 0`, and a 1D wire samples its periodic
+axis; a zero-dimensional structure has no band path and is rejected.
+`--path-mode auto|bulk|slab|wire` forces one dimensionality and `--min-vacuum`
+sets the empty span in Angstrom that counts as vacuum (5 by default). Custom
+paths can be passed as JSON with `--qpath` and `--high-symm-points`; that
+overrides the automatic path.
 
 The report carries the entropy, the free energy and the heat capacity at
 `--temperature`, which defaults to 298.15 K. They are written in eV and eV/K

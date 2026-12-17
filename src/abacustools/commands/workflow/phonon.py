@@ -125,12 +125,22 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--qpath",
         type=_json_argument,
-        help='Custom q-path as JSON, e.g. `["G", "X", "G"]`.',
+        help='Custom q-path as JSON, e.g. `["G", "X", "G"]`. Overrides the '
+             "automatic dimensionality-based path.",
     )
     parser.add_argument(
         "--high-symm-points",
         type=_json_argument,
         help='Custom high-symmetry points as JSON, e.g. `{"G": [0, 0, 0]}`.',
+    )
+    parser.add_argument(
+        "--path-mode", choices=["auto", "bulk", "slab", "wire"], default="auto",
+        help="Choose the q-point path from the dimensionality of the structure, "
+             "or force one; default: auto.",
+    )
+    parser.add_argument(
+        "--min-vacuum", type=float, default=5.0, metavar="ANGSTROM",
+        help="Empty span that counts as vacuum when --path-mode is auto, default: 5.",
     )
     parser.add_argument(
         "-o", "--output",
@@ -173,7 +183,7 @@ def _register_postprocess_arguments(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=1e-5,
         help="Symmetry tolerance in Angstrom for the Gamma point mode "
-        "representation, default: 1e-05.",
+        "representation and automatic q-point path, default: 1e-05.",
     )
     parser.add_argument(
         "--bec-results",
@@ -945,8 +955,14 @@ def postprocess(args: argparse.Namespace) -> int:
     mesh = validate_mesh(args.mesh)
     if not isinstance(args.npoints, int) or args.npoints < 2:
         raise ValueError("npoints must be at least 2")
-    if (args.qpath is None) != (args.high_symm_points is None):
+    qpath = getattr(args, "qpath", None)
+    high_symm_points = getattr(args, "high_symm_points", None)
+    if (qpath is None) != (high_symm_points is None):
         raise ValueError("qpath and high_symm_points must be provided together")
+    path_mode = getattr(args, "path_mode", "auto")
+    min_vacuum = validate_positive_float(
+        getattr(args, "min_vacuum", 5.0), "min_vacuum"
+    )
     symprec = float(getattr(args, "symprec", 1e-5))
     validate_positive_float(symprec, "symprec")
     pdos = bool(getattr(args, "pdos", False))
@@ -1071,9 +1087,12 @@ def postprocess(args: argparse.Namespace) -> int:
     )
     band_paths, labels, connections = band_path(
         structure,
-        qpath=args.qpath,
-        high_symm_points=args.high_symm_points,
+        qpath=qpath,
+        high_symm_points=high_symm_points,
         npoints=args.npoints,
+        min_vacuum=min_vacuum,
+        path_mode=path_mode,
+        symprec=symprec,
     )
     phonon.run_band_structure(band_paths, path_connections=connections, labels=labels)
 
